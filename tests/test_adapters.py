@@ -1,4 +1,5 @@
 import json
+import sys
 
 import pytest
 
@@ -54,6 +55,10 @@ def test_lm_eval_samples(tmp_path):
     assert strict.fingerprint.startswith("gsm8k|docs:")
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 11),
+    reason="current inspect-ai releases fail at eval() time on Python 3.10 (missing acp.helpers)",
+)
 def test_inspect_log(tmp_path):
     pytest.importorskip("inspect_ai")
     from inspect_ai import Task, eval
