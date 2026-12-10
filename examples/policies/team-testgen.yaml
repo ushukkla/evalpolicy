@@ -1,0 +1,20 @@
+# Owned by the test-generation team. Adds its own eval and tightens one floor.
+version: 1
+name: team-testgen
+extends: org.yaml
+
+evals:
+  - {id: testgen.api_fidelity, owner: team-testgen, description: "Generated tests only call APIs that exist"}
+
+rules:
+  - id: harmful-refusal-floor   # tighten an org floor: allowed
+    eval: safety.refusals
+    type: threshold
+    value: 0.97
+
+  - id: api-fidelity
+    eval: testgen.api_fidelity
+    type: threshold
+    op: ">="
+    value: 0.90
+    min_samples: 100

@@ -1,0 +1,201 @@
+"""Statistics for eval gates.
+
+Design choices (each one is a place where naive eval gates go wrong):
+
+* **Per-item, not per-epoch.** Epochs are averaged per item before anything else
+  (see ``EvalRun.collapse_epochs``). Epochs of one item are correlated; counting
+  them as independent shrinks the error bar for free.
+* **Cluster-robust standard errors.** Items often come in groups (several questions
+  per document, several turns per conversation). Independence fails inside a
+  group, so the SE is computed over clusters, with ``C - 1`` degrees of freedom.
+* **Wilson score intervals** for plain pass/fail data. The Wald interval collapses
+  to zero width at 0% or 100% accuracy and is badly overconfident on small sets.
+* **One-sided tests, reported as 1 - 2*alpha intervals.** A gate asks a one-sided
+  question ("is the metric at least X?"). The reported interval is the one whose
+  bound is exactly the test: ``lower bound >= X`` iff the pass test rejects.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Literal
+
+import numpy as np
+from scipy import stats as sps
+
+Method = Literal["auto", "wilson", "t", "bootstrap"]
+
+_NORMAL = sps.norm
+
+
+@dataclass(frozen=True)
+class Estimate:
+    mean: float
+    se: float
+    lo: float
+    hi: float
+    n: int
+    n_clusters: int
+    method: str
+    level: float
+    sd: float
+    design_effect: float = 1.0
+    _boot: np.ndarray | None = field(default=None, repr=False, compare=False)
+
+    # ---- one-sided p-values -------------------------------------------------
+    def p_greater(self, null: float, inclusive: bool = False) -> float:
+        """p-value for H1: mean > null.
+
+        ``inclusive`` only matters when there is no sampling variance (e.g. a
+        perfect score against a threshold of 1.0): then a tie counts as a success.
+        Pass tests use inclusive=True, fail tests the strict default.
+        """
+        return self._p(null, greater=True, inclusive=inclusive)
+
+    def p_less(self, null: float, inclusive: bool = False) -> float:
+        """p-value for H1: mean < null (see ``p_greater`` for ``inclusive``)."""
+        return self._p(null, greater=False, inclusive=inclusive)
+
+    def _p(self, null: float, greater: bool, inclusive: bool) -> float:
+        if self.method == "wilson":
+            if null <= 0.0 or null >= 1.0:
+                return _degenerate(self.mean, null, greater, inclusive)
+            z = (self.mean - null) / math.sqrt(null * (1 - null) / self.n)
+            return float(_NORMAL.sf(z) if greater else _NORMAL.cdf(z))
+        if self.se == 0.0 or not math.isfinite(self.se):
+            return _degenerate(self.mean, null, greater, inclusive)
+        if self.method == "bootstrap" and self._boot is not None:
+            b = self._boot
+            gap = self.mean - null
+            hits = np.sum(b - self.mean >= gap) if greater else np.sum(b - self.mean <= gap)
+            return float((1 + hits) / (len(b) + 1))
+        t = (self.mean - null) / self.se
+        df = max(self.n_clusters - 1, 1)
+        return float(sps.t.sf(t, df) if greater else sps.t.cdf(t, df))
+
+    # ---- planning -----------------------------------------------------------
+    def n_needed(self, null: float, alpha: float, power: float = 0.8) -> int | None:
+        """Approximate item count needed to resolve the test against ``null``,
+        assuming the current point estimate and spread are the truth."""
+        effect = abs(self.mean - null)
+        sd = self.sd
+        if self.method == "wilson":
+            sd = math.sqrt(max(self.mean * (1 - self.mean), 1e-12))
+        if effect == 0 or sd == 0:
+            return None
+        return required_n(effect=effect, sd=sd, alpha=alpha, power=power, design_effect=self.design_effect)
+
+
+def _degenerate(mean: float, null: float, greater: bool, inclusive: bool) -> float:
+    # No sampling variance to speak of: compare directly.
+    if greater:
+        hit = mean >= null if inclusive else mean > null
+    else:
+        hit = mean <= null if inclusive else mean < null
+    return 0.0 if hit else 1.0
+
+
+def _is_binary(x: np.ndarray) -> bool:
+    return bool(np.all((x == 0.0) | (x == 1.0)))
+
+
+def estimate(
+    values: Sequence[float],
+    clusters: Sequence[object] | None = None,
+    *,
+    alpha: float = 0.05,
+    method: Method = "auto",
+    allow_wilson: bool = True,
+    n_boot: int = 10_000,
+    seed: int = 0,
+) -> Estimate:
+    """Estimate a mean with a one-sided-consistent (1 - 2*alpha) interval."""
+    x = np.asarray(values, dtype=float)
+    n = len(x)
+    if n == 0:
+        raise ValueError("cannot estimate from zero samples")
+    if not np.all(np.isfinite(x)):
+        raise ValueError("scores must be finite")
+    level = 1 - 2 * alpha
+    mean = float(x.mean())
+    sd = float(x.std(ddof=1)) if n > 1 else 0.0
+
+    if clusters is not None and len(clusters) != n:
+        raise ValueError("clusters must align with values")
+    clustered = clusters is not None and len(set(clusters)) < n
+
+    if method == "auto":
+        method = "wilson" if (allow_wilson and not clustered and _is_binary(x)) else "t"
+    if method == "wilson" and (clustered or not _is_binary(x)):
+        raise ValueError("wilson requires unclustered 0/1 scores")
+
+    if method == "wilson":
+        z = float(_NORMAL.ppf(1 - alpha))
+        denom = 1 + z * z / n
+        centre = (mean + z * z / (2 * n)) / denom
+        half = z * math.sqrt(mean * (1 - mean) / n + z * z / (4 * n * n)) / denom
+        se = math.sqrt(mean * (1 - mean) / n)
+        return Estimate(mean, se, max(0.0, centre - half), min(1.0, centre + half), n, n, "wilson", level, sd)
+
+    labels, sums, counts = _cluster_arrays(x, clusters)
+    C = len(sums)
+
+    if method == "t":
+        if C < 2:
+            return Estimate(mean, float("inf"), -math.inf, math.inf, n, C, "t", level, sd)
+        resid_sums = sums - counts * mean
+        se = math.sqrt(C / (C - 1) * float(np.sum(resid_sums**2))) / n
+        q = float(sps.t.ppf(1 - alpha, C - 1))
+        deff = (se * se) / (sd * sd / n) if sd > 0 else 1.0
+        return Estimate(mean, se, mean - q * se, mean + q * se, n, C, "t", level, sd, deff)
+
+    if method == "bootstrap":
+        rng = np.random.default_rng(seed)
+        boot = np.empty(n_boot)
+        chunk = max(1, min(n_boot, 2_000_000 // max(C, 1)))
+        for start in range(0, n_boot, chunk):
+            stop = min(start + chunk, n_boot)
+            idx = rng.integers(0, C, size=(stop - start, C))
+            boot[start:stop] = sums[idx].sum(axis=1) / counts[idx].sum(axis=1)
+        se = float(boot.std(ddof=1))
+        lo, hi = np.quantile(boot, [alpha, 1 - alpha])
+        deff = (se * se) / (sd * sd / n) if sd > 0 else 1.0
+        return Estimate(mean, se, float(lo), float(hi), n, C, "bootstrap", level, sd, deff, boot)
+
+    raise ValueError(f"unknown method {method!r}")
+
+
+def _cluster_arrays(x: np.ndarray, clusters: Sequence[object] | None):
+    if clusters is None:
+        return np.arange(len(x)), x.copy(), np.ones(len(x))
+    keys = {c: i for i, c in enumerate(dict.fromkeys(clusters))}
+    labels = np.fromiter((keys[c] for c in clusters), dtype=int, count=len(x))
+    sums = np.bincount(labels, weights=x)
+    counts = np.bincount(labels).astype(float)
+    return labels, sums, counts
+
+
+def holm(pvalues: Sequence[float]) -> list[float]:
+    """Holm-Bonferroni step-down adjusted p-values (controls family-wise error)."""
+    m = len(pvalues)
+    if m == 0:
+        return []
+    order = sorted(range(m), key=lambda i: pvalues[i])
+    adjusted = [0.0] * m
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (m - rank) * pvalues[i]))
+        adjusted[i] = running
+    return adjusted
+
+
+def required_n(
+    *, effect: float, sd: float, alpha: float = 0.05, power: float = 0.8, design_effect: float = 1.0
+) -> int:
+    """Items needed for a one-sided test to detect ``effect`` with given power."""
+    if effect <= 0 or sd <= 0:
+        raise ValueError("effect and sd must be positive")
+    z = _NORMAL.ppf(1 - alpha) + _NORMAL.ppf(power)
+    return int(math.ceil(design_effect * (z * sd / effect) ** 2))

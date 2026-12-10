@@ -1,0 +1,9 @@
+# What happens when a team tries to quietly lower a floor: the policy refuses to load.
+version: 1
+name: team-testgen-loosened
+extends: org.yaml
+rules:
+  - id: core-qa-no-regression
+    eval: core.qa
+    type: non_regression
+    margin: 0.10

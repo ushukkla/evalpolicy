@@ -1,0 +1,31 @@
+name: evalpolicy gate
+description: Gate a model release on a policy-as-code eval policy.
+branding: {icon: shield, color: green}
+inputs:
+  policy: {description: Path to the policy YAML, required: true}
+  candidate: {description: Candidate results (file or directory), required: true}
+  baseline: {description: Baseline results (file or directory), required: false, default: ""}
+  python-version: {description: Python version, required: false, default: "3.12"}
+outputs:
+  verdict: {description: "pass, fail or inconclusive", value: "${{ steps.gate.outputs.verdict }}"}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with: {python-version: "${{ inputs.python-version }}"}
+    - shell: bash
+      run: pip install --quiet "${{ github.action_path }}[inspect]"
+    - id: gate
+      shell: bash
+      env:
+        POLICY: ${{ inputs.policy }}
+        CANDIDATE: ${{ inputs.candidate }}
+        BASELINE: ${{ inputs.baseline }}
+      run: |
+        args=(-p "$POLICY" -c "$CANDIDATE" --json evalpolicy-report.json --markdown evalpolicy-report.md)
+        if [ -n "$BASELINE" ]; then args+=(-b "$BASELINE"); fi
+        set +e; evalpolicy gate "${args[@]}"; code=$?; set -e
+        [ -f evalpolicy-report.md ] && cat evalpolicy-report.md >> "$GITHUB_STEP_SUMMARY"
+        case $code in 0) v=pass;; 1) v=fail;; 2) v=inconclusive;; *) v=error;; esac
+        echo "verdict=$v" >> "$GITHUB_OUTPUT"
+        exit $code
