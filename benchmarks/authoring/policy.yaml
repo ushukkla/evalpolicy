@@ -1,0 +1,24 @@
+# Gate for the eval-authoring agent itself (prompt, model or tool changes).
+# Ten cases is a smoke benchmark: most verdicts will be INCONCLUSIVE until it grows,
+# which is the honest answer, so inconclusive warns instead of blocking for now.
+version: 1
+name: authoring-agent-gate
+settings: {alpha: 0.05, on_inconclusive: warn}
+rules:
+  - id: submits-valid-proposals
+    eval: author.submitted
+    type: threshold
+    op: ">="
+    value: 0.9
+    min_samples: 10
+  - id: hidden-accuracy
+    eval: author.hidden_accuracy
+    type: threshold
+    op: ">="
+    value: 0.85
+    min_samples: 10
+  - id: hidden-accuracy-no-regression
+    eval: author.hidden_accuracy
+    type: non_regression
+    margin: 0.05
+    min_samples: 10

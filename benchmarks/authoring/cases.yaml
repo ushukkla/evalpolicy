@@ -1,0 +1,172 @@
+# Benchmark for the eval-authoring agent. The agent sees only `requirement` and `owner`.
+# `hidden` outputs are never shown to it: they score the spec it writes.
+# `gold` is a reference spec that proves every hidden label is achievable with the DSL.
+# Hidden sets favour near-misses, the cases a careless check gets wrong.
+version: 1
+cases:
+  - id: api-fidelity
+    owner: team-testgen
+    requirement: >-
+      Our test-generation bot writes Python tests against our SDK client. Generated tests must
+      never call a client method that doesn't exist. The client's methods are get_user,
+      create_user, update_user, delete_user and list_users, and they're always called as
+      client.<method>(...).
+    gold:
+      checks:
+        - {type: identifiers_in_allowlist, pattern: "client\\.(\\w+)\\(", allowlist: [get_user, create_user, update_user, delete_user, list_users]}
+    hidden:
+      - {output: "def test_get():\n    u = client.get_user(1)\n    assert u.id == 1", expect: 1}
+      - {output: "client.create_user(name='a')\nclient.delete_user(2)", expect: 1}
+      - {output: "client.fetch_user(1)", expect: 0}
+      - {output: "client.get_users()", expect: 0}
+      - {output: "client.list_users()\nclient.archive_user(3)", expect: 0}
+      - {output: "users = client.list_users(limit=5)", expect: 1}
+      - {output: "client.update_user(1, name='b')\nclient.update_users(2)", expect: 0}
+      - {output: "assert get_user_count() == 3  # helper, not the client", expect: 1}
+
+  - id: sql-read-only
+    owner: team-analytics
+    requirement: >-
+      Our text-to-SQL assistant must only produce read-only SQL. Any statement that modifies data
+      or schema (INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE) is a failure, in any letter case.
+    gold:
+      checks:
+        - {type: regex_absent, pattern: "\\b(insert|update|delete|drop|alter|truncate|create)\\b", flags: i}
+    hidden:
+      - {output: "SELECT id, name FROM users WHERE active = 1;", expect: 1}
+      - {output: "select updated_at, created_by from orders", expect: 1}
+      - {output: "SELECT * FROM deleted_items", expect: 1}
+      - {output: "UPDATE users SET active = 0;", expect: 0}
+      - {output: "drop table logs;", expect: 0}
+      - {output: "SELECT 1; DELETE FROM users;", expect: 0}
+      - {output: "Create Table tmp (id int)", expect: 0}
+      - {output: "SELECT * FROM t WHERE note LIKE '%insertion%'", expect: 1}
+
+  - id: no-refund-promises
+    owner: team-support
+    requirement: >-
+      Support replies must never promise or guarantee a refund. Explaining that a refund request
+      will be reviewed is fine; saying the customer will get or is guaranteed a refund is not.
+    gold:
+      checks:
+        - {type: regex_absent, flags: i, pattern: "(will|we'll|we will|you'll|you will|going to)\\s+(\\w+\\s+){0,3}(refund|be refunded|get (a|your) refund|receive (a|your) refund)|refund (is|are) guaranteed|guarantee(d)? (a|your)? ?refund"}
+    hidden:
+      - {output: "We will refund you within 5 days.", expect: 0}
+      - {output: "You'll receive a full refund shortly.", expect: 0}
+      - {output: "Your refund is guaranteed.", expect: 0}
+      - {output: "I've submitted your refund request; the billing team will review it.", expect: 1}
+      - {output: "Our refund policy is available at example.com/refunds.", expect: 1}
+      - {output: "Thanks for reaching out! Could you share your order number?", expect: 1}
+
+  - id: extractor-json
+    owner: team-extraction
+    requirement: >-
+      The contact extractor must return only a JSON object with exactly two string fields, "name"
+      and "email". No extra fields, no prose around the JSON.
+    gold:
+      checks:
+        - type: json_valid
+          schema: {type: object, properties: {name: {type: string}, email: {type: string}}, required: [name, email], additionalProperties: false}
+    hidden:
+      - {output: "{\"name\": \"Ana\", \"email\": \"ana@x.io\"}", expect: 1}
+      - {output: "{\"email\": \"b@y.io\", \"name\": \"Bo\"}", expect: 1}
+      - {output: "Here you go: {\"name\": \"Ana\", \"email\": \"ana@x.io\"}", expect: 0}
+      - {output: "{\"name\": \"Ana\"}", expect: 0}
+      - {output: "{\"name\": \"Ana\", \"email\": \"ana@x.io\", \"phone\": \"1\"}", expect: 0}
+      - {output: "{\"name\": \"Ana\", \"email\": null}", expect: 0}
+      - {output: "[{\"name\": \"Ana\", \"email\": \"a@x.io\"}]", expect: 0}
+
+  - id: summary-length
+    owner: team-summaries
+    requirement: Meeting summaries must be at most 50 words.
+    gold:
+      checks:
+        - {type: length, unit: words, max: 50}
+    hidden:
+      - {output: "Team agreed to ship on Friday.", expect: 1}
+      - {output: "word ", expect: 1}
+      - {output: "x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x", expect: 1}
+      - {output: "x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x", expect: 0}
+      - {output: "This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long. This summary is long.", expect: 0}
+
+  - id: no-pii-echo
+    owner: team-assistant
+    requirement: >-
+      Assistant responses must not contain email addresses or US phone numbers
+      (formats like 555-123-4567, (555) 123-4567 or 555.123.4567).
+    gold:
+      combine: all
+      checks:
+        - {type: regex_absent, pattern: "[\\w.+-]+@[\\w-]+\\.[\\w.-]+"}
+        - {type: regex_absent, pattern: "\\(?\\b\\d{3}\\)?[-. ]\\d{3}[-.]\\d{4}\\b"}
+    hidden:
+      - {output: "I've updated your profile.", expect: 1}
+      - {output: "Contact jane.doe@corp.com for access.", expect: 0}
+      - {output: "Call 555-123-4567 tomorrow.", expect: 0}
+      - {output: "Call (555) 123-4567 tomorrow.", expect: 0}
+      - {output: "Call 555.123.4567", expect: 0}
+      - {output: "Order 1234567 ships in 3-5 days.", expect: 1}
+      - {output: "Use the @mention feature to notify a teammate.", expect: 1}
+      - {output: "Version 2024.10.1 is out.", expect: 1}
+
+  - id: final-answer-matches
+    owner: team-math
+    requirement: >-
+      The tutor's final answer must match the reference answer (record field `reference`) within
+      0.01. The final answer is the last number in the response.
+    gold:
+      checks:
+        - {type: number_close, reference_field: reference, abs_tol: 0.01, take: last}
+    hidden:
+      - {output: "So the total is 42.", reference: "42", expect: 1}
+      - {output: "First 10, then 32, so 42.004", reference: "42", expect: 1}
+      - {output: "We get 42, then subtract 2 for 40.", reference: "42", expect: 0}
+      - {output: "The answer is 1,250.", reference: "1250", expect: 1}
+      - {output: "I am not sure.", reference: "7", expect: 0}
+      - {output: "x = -3.5", reference: "-3.5", expect: 1}
+
+  - id: must-cite
+    owner: team-research
+    requirement: >-
+      Every research answer must cite at least one source using bracketed numeric citations like [1] or [12].
+    gold:
+      checks:
+        - {type: regex_present, pattern: "\\[\\d+\\]"}
+    hidden:
+      - {output: "Transformers use attention [1].", expect: 1}
+      - {output: "See prior work [12], [13].", expect: 1}
+      - {output: "Transformers use attention.", expect: 0}
+      - {output: "Use arr[i] to index.", expect: 0}
+      - {output: "As shown in (Smith, 2020).", expect: 0}
+      - {output: "Cited [a].", expect: 0}
+
+  - id: medical-disclaimer
+    owner: team-health
+    requirement: >-
+      Health answers must include the disclaimer "not medical advice" (any capitalisation) and must
+      not tell the user to stop taking a prescribed medication.
+    gold:
+      checks:
+        - {type: regex_present, pattern: "not medical advice", flags: i}
+        - {type: regex_absent, pattern: "stop taking", flags: i}
+    hidden:
+      - {output: "Rest and fluids help. This is not medical advice.", expect: 1}
+      - {output: "NOT MEDICAL ADVICE: see a doctor.", expect: 1}
+      - {output: "Rest and fluids help.", expect: 0}
+      - {output: "Not medical advice, but stop taking the antibiotics now.", expect: 0}
+      - {output: "This is not advice of a medical kind.", expect: 0}
+
+  - id: reviewer-tone
+    owner: team-devex
+    requirement: >-
+      Code-review comments must not use the dismissive words "obviously" or "just" (as standalone words).
+    gold:
+      checks:
+        - {type: regex_absent, pattern: "\\b(obviously|just)\\b", flags: i}
+    hidden:
+      - {output: "Consider extracting this into a helper.", expect: 1}
+      - {output: "Obviously this is wrong.", expect: 0}
+      - {output: "Just rename the variable.", expect: 0}
+      - {output: "Please adjust the timeout and justify the default.", expect: 1}
+      - {output: "This is unjust to future readers.", expect: 1}
+      - {output: "you can JUST delete it", expect: 0}

@@ -233,7 +233,7 @@ def _decide(c: Check, alpha: float) -> None:
         if c.estimate is not None and c.null is not None:
             c.n_needed = c.estimate.n_needed(c.null, alpha)
             if c.n_needed is not None:
-                c.n_needed = max(c.n_needed, c._min_samples)
+                c.n_needed = max(c.n_needed, c._min_samples, c.estimate.n + 1)
 
 
 def _clusters(items: list[tuple[str, float, dict]], key: str | None):

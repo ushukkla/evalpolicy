@@ -164,3 +164,155 @@ def power(effect, rate, sd, alpha, power, design_effect):
 
 if __name__ == "__main__":  # pragma: no cover
     main()
+
+
+# --------------------------------------------------------------------------- specs and the authoring agent
+
+
+@main.group()
+def spec():
+    """Declarative eval specs."""
+
+
+@spec.command("test")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False))
+def spec_test(path):
+    """Run a spec's own tests (must include passing and failing examples)."""
+    from .spec import SpecError, load_spec, run_spec_tests
+
+    try:
+        s = load_spec(path)
+    except SpecError as e:
+        _die(str(e))
+    rep = run_spec_tests(s)
+    click.echo(f"{s.id}  fingerprint={s.fingerprint}  {rep.passed}/{len(s.tests)} tests pass")
+    for f in rep.failed:
+        click.echo(f"  FAIL {json.dumps(f)}")
+    for p in rep.problems:
+        click.echo(f"  PROBLEM {p}")
+    sys.exit(0 if rep.ok else 1)
+
+
+@main.command()
+@click.option("--spec", "spec_path", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "--outputs",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="JSONL of {sample_id, output, ...} records.",
+)
+@click.option("--model", default="unknown", help="Model name if records don't carry one.")
+@click.option("-o", "--out", required=True, type=click.Path(dir_okay=False), help="Write results JSONL here.")
+def score(spec_path, outputs, model, out):
+    """Score model outputs with a spec; the result can be gated with `evalpolicy gate`."""
+    from .adapters.jsonl import write_jsonl
+    from .spec import SpecError, load_spec, read_records
+    from .spec import score as score_records
+
+    try:
+        s = load_spec(spec_path)
+        run = score_records(s, read_records(outputs), model=model)
+    except SpecError as e:
+        _die(str(e))
+    write_jsonl(out, [run])
+    rate = sum(x.score for x in run.samples) / len(run.samples)
+    click.echo(f"{s.id}: {len(run.samples)} samples, pass rate {rate:.3f} -> {out}")
+
+
+@main.group()
+def author():
+    """Draft evals from plain-English requirements (agent), and approve them (human)."""
+
+
+@author.command("draft")
+@click.argument("requirement")
+@click.option(
+    "-p",
+    "--policy",
+    "policy_path",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Policy the rule will join (for ownership and tighten-only checks).",
+)
+@click.option(
+    "--samples", type=click.Path(exists=True, dir_okay=False), help="JSONL of real outputs to preview on."
+)
+@click.option("--owner", help="Proposing team.")
+@click.option("--out", default="proposals", show_default=True, type=click.Path(file_okay=False))
+@click.option("--model", default="claude-opus-5-5", show_default=True)
+@click.option("--effort", default="high", show_default=True)
+@click.option("--max-turns", default=20, show_default=True)
+def author_draft(requirement, policy_path, samples, owner, out, model, effort, max_turns):
+    """Have the agent draft an eval spec + policy rule for REQUIREMENT, for human review."""
+    from .author import EvalAuthor, write_proposal
+    from .spec import read_records
+
+    agent = EvalAuthor(
+        policy=policy_path,
+        samples=read_records(samples) if samples else None,
+        owner=owner,
+        model=model,
+        effort=effort,
+        max_turns=max_turns,
+    )
+    result = agent.run(requirement)
+    d = write_proposal(result, out, model=model)
+    if result.proposal is None:
+        click.echo(f"no proposal ({result.stop}); trajectory in {d}", err=True)
+        sys.exit(1)
+    click.echo(f"proposal written to {d} (review REVIEW.md, then `evalpolicy author apply`)")
+
+
+@author.command("apply")
+@click.argument("proposal_dir", type=click.Path(exists=True, file_okay=False))
+@click.option("-p", "--policy", "policy_path", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--approved-by", required=True)
+@click.option("--evals-dir", type=click.Path(file_okay=False))
+def author_apply(proposal_dir, policy_path, approved_by, evals_dir):
+    """Approve a proposal: add its rule to POLICY and copy its spec next to it."""
+    from .author import apply_proposal
+
+    try:
+        dest = apply_proposal(proposal_dir, policy_path, approved_by, evals_dir)
+    except PolicyError as e:
+        _die(str(e))
+    click.echo(f"rule added to {policy_path}; spec copied to {dest}")
+
+
+@author.command("bench")
+@click.option(
+    "--cases",
+    default="benchmarks/authoring/cases.yaml",
+    show_default=True,
+    type=click.Path(exists=True, dir_okay=False),
+)
+@click.option(
+    "--out", required=True, type=click.Path(file_okay=False), help="Where to write results and proposals."
+)
+@click.option("--model", default="claude-opus-5-5", show_default=True)
+@click.option("--effort", default="high", show_default=True)
+@click.option(
+    "--gold", is_flag=True, help="Use the reference specs instead of the agent (checks the benchmark)."
+)
+def author_bench(cases, out, model, effort, gold):
+    """Run the authoring agent on the benchmark; gate the results with benchmarks/authoring/policy.yaml."""
+    from .adapters.jsonl import write_jsonl
+    from .author import AuthorResult, EvalAuthor, Proposal, write_proposal
+    from .bench import gold_spec, load_cases, run_benchmark
+
+    outp = Path(out)
+    outp.mkdir(parents=True, exist_ok=True)
+
+    def run_case(case):
+        if gold:
+            s = gold_spec(case)
+            return AuthorResult(Proposal(case["requirement"], s, "", {}, "", "gold", []), [], 0, "gold")
+        res = EvalAuthor(owner=case["owner"], model=model, effort=effort).run(case["requirement"])
+        write_proposal(res, outp / "proposals" / case["id"], model=model)
+        return res
+
+    runs, details = run_benchmark(load_cases(cases), run_case, model_name="gold" if gold else model)
+    write_jsonl(outp / "results.jsonl", runs)
+    (outp / "details.json").write_text(json.dumps(details, indent=2))
+    for d in details:
+        click.echo(f"{d['case']:<24} {d['stop']:<14} accuracy={d['accuracy']:.2f}")
+    click.echo(f"results: {outp / 'results.jsonl'}  (gate with -p benchmarks/authoring/policy.yaml)")

@@ -81,6 +81,12 @@ class Estimate:
         assuming the current point estimate and spread are the truth."""
         effect = abs(self.mean - null)
         sd = self.sd
+        if self.method == "wilson" and self.mean in (0.0, 1.0) and 0.0 < null < 1.0:
+            # All-pass (or all-fail) runs: the Wilson bound itself is what limits us.
+            # n/(n+z^2) >= null  <=>  n >= null*z^2/(1-null)  (mirrored for all-fail).
+            z2 = float(_NORMAL.ppf(1 - alpha)) ** 2
+            q = null if self.mean == 1.0 else 1.0 - null
+            return int(math.ceil(q * z2 / (1.0 - q)))
         if self.method == "wilson":
             sd = math.sqrt(max(self.mean * (1 - self.mean), 1e-12))
         if effect == 0 or sd == 0:

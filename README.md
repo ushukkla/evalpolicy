@@ -69,6 +69,38 @@ ship = select_checkpoint("run/gate")           # last checkpoint that passed, no
 
 `eval_fn(model, tokenizer, step) -> list[EvalRun]` belongs to the team that owns the eval. The first call, before training, becomes the paired baseline. See [`examples/grpo`](examples/grpo/) for a full GRPO + reward-hacking setup that runs on a free Colab T4.
 
+## Draft evals from plain English (agent + human approval)
+
+```bash
+pip install "evalpolicy[author]"
+ant auth login   # or set ANTHROPIC_API_KEY
+evalpolicy author draft "Our test-gen bot must never invent API names. Client methods: get_user, create_user, ..." \
+  -p evals/team-testgen.yaml --owner team-testgen --samples recent_outputs.jsonl
+# -> proposals/testgen.api_fidelity/{eval.yaml, rule.yaml, REVIEW.md, trajectory.jsonl}
+evalpolicy author apply proposals/testgen.api_fidelity -p evals/team-testgen.yaml --approved-by alice
+```
+
+A Claude agent (`claude-opus-5-5`) turns the requirement into a **declarative eval spec** and a **policy rule**. It never writes code. It works through deterministic tools:
+
+* `test_spec` runs the spec against its own examples. A spec is rejected unless it ships at least 3 passing and 3 failing examples and labels all of them correctly. An eval that can't fail isn't an eval.
+* `preview_on_samples` scores your real outputs, so a surprising pass rate gets looked at before it gates anything.
+* `check_rule` runs the same tighten-only governance check as `extends`, plus a power check. For example, for a `>= 0.95` rule: "at an expected pass rate of 0.98, about 135 samples are needed to pass reliably".
+* `submit_proposal` revalidates everything and writes a `REVIEW.md` with open questions for the reviewer.
+
+Nothing is enforced until a human runs `author apply --approved-by`. That step appends the rule to the policy file, keeping its comments, re-validates the policy, and rolls back on error.
+
+Specs are useful on their own, without the agent:
+
+```bash
+evalpolicy spec test evals/testgen.api_fidelity.yaml          # does the check accept AND reject what it should?
+evalpolicy score --spec evals/testgen.api_fidelity.yaml --outputs outputs.jsonl -o results.jsonl
+evalpolicy gate -p policy.yaml -c results.jsonl
+```
+
+Check types: `regex_present`, `regex_absent`, `contains_all`, `contains_none`, `length`, `json_valid` (with JSON Schema), `identifiers_in_allowlist`, `equals_reference` and `number_close`.
+
+**The agent is gated by evalpolicy too.** [`benchmarks/authoring`](benchmarks/authoring/) holds 10 requirements, each with hidden near-miss outputs the agent never sees, such as `updated_at` vs. `UPDATE` and `justify` vs. `just`. `evalpolicy author bench --out runs/bench` scores the agent's specs on them and emits ordinary eval results. A prompt or model change then goes through the same paired non-regression gate as any model. The reference specs score 100%. A careless spec, such as substring matching on SQL keywords, scores below 75% on its case, and the tests check this.
+
 ## Policies
 
 ```yaml
@@ -161,7 +193,8 @@ See [`docs/design.md`](docs/design.md) for the reasoning behind each choice.
 - [x] **v0.1**: policy engine, statistical gates, Inspect, lm-eval and JSONL adapters, CLI, GitHub Action
 - [x] **Training integration**: `GateCallback` gates checkpoints during HF/TRL training, with a ledger, early stop and `select_checkpoint`. See the [GRPO example](examples/grpo/)
 - [ ] GRPO results on Qwen3-0.6B: does the highest-reward checkpoint pass the gate? (the pipeline is ready, and the GPU run is pending)
-- [ ] Eval-authoring agent: turn a plain-English requirement into an eval module plus a policy rule, with human approval
+- [x] **Eval-authoring agent**: plain English in, then a declarative spec, tests and a policy rule, human approval, and a benchmark that gates the agent itself
+- [ ] Grow the authoring benchmark to 100+ cases so its gate can reach PASS, not only INCONCLUSIVE
 - [ ] Technical report: how often naive threshold gates pass bad models or block good ones in practice
 - [ ] Sequential testing (stop early once a verdict is certain), and LLM-judge calibration checks
 
