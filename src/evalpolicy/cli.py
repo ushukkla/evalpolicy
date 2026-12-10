@@ -114,6 +114,34 @@ def runs(paths, adapter):
 
 
 @main.command()
+@click.argument("path", type=click.Path(exists=True))
+@click.option(
+    "--reward-key", default="reward", show_default=True, help="Logged training metric to compare against."
+)
+def ledger(path, reward_key):
+    """Show a training run's gate ledger and which checkpoint to ship."""
+    from .integrations.hf import best_by_metric, read_ledger, select_checkpoint
+
+    rows = [r for r in read_ledger(path) if r.get("role") == "checkpoint"]
+    if not rows:
+        _die(f"no gated checkpoints in {path}")
+    names = sorted({n for r in rows for n in r["checks"] if "[" not in n})
+    click.echo(f"{'step':>6}  {'verdict':<12} {reward_key:>8}  " + "  ".join(f"{n[:22]:>22}" for n in names))
+    for r in rows:
+        rew = r.get("train", {}).get(reward_key)
+        cells = []
+        for n in names:
+            c = r["checks"].get(n, {})
+            est = c.get("estimate")
+            mark = {"pass": " ", "fail": "!", "inconclusive": "?"}.get(c.get("verdict"), " ")
+            cells.append(f"{(f'{est:+.3f}' if est is not None else '—') + mark:>22}")
+        rew_s = f"{rew:8.3f}" if isinstance(rew, (int, float)) else f"{'—':>8}"
+        click.echo(f"{r['step']:>6}  {r['verdict']:<12} {rew_s}  " + "  ".join(cells))
+    click.echo(f"\ngate selects step: {select_checkpoint(rows)}   ('!' fail, '?' inconclusive)")
+    click.echo(f"highest {reward_key}: step {best_by_metric(rows, reward_key)}")
+
+
+@main.command()
 @click.option(
     "--effect", required=True, type=float, help="Smallest difference you need to detect (e.g. 0.02)."
 )

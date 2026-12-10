@@ -27,6 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 inspect = ["inspect-ai>=0.3.100"]
+train = ["torch>=2.2", "transformers>=4.46", "trl>=0.20", "peft>=0.12", "datasets>=2.20", "accelerate>=0.34"]
 dev = ["pytest>=8", "ruff>=0.6", "inspect-ai>=0.3.100"]
 
 [project.scripts]
@@ -41,6 +42,7 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 110
 target-version = "py310"
+extend-exclude = ["*.ipynb"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

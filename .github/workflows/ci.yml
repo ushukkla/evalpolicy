@@ -31,3 +31,18 @@ jobs:
           baseline: examples/runs/baseline
       - name: Demo must be blocked
         run: test "${{ steps.gate.outputs.verdict }}" = "fail"
+  grpo-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[dev,train]"
+      - run: pytest -q tests/test_hf_integration.py tests/test_grpo_task.py
+      - name: Tiny GRPO run with a gate on every checkpoint
+        run: |
+          python examples/grpo/train.py --tiny --source synthetic --max-steps 4 --eval-every 2 \
+            --n-eval 24 --n-train 64 --batch-size 4 --num-generations 4 --max-completion 24 --out /tmp/grpo-smoke
+          evalpolicy ledger /tmp/grpo-smoke/gate
+          test -f /tmp/grpo-smoke/summary.json

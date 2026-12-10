@@ -55,6 +55,20 @@ evalpolicy gate [team-testgen] -> FAIL
 
 The candidate's QA average went *up*, from 0.737 to 0.740. A mean-based gate ships it. evalpolicy blocks it because German regressed by 8 points with high confidence.
 
+## Gate checkpoints during training
+
+```python
+from evalpolicy import load_policy
+from evalpolicy.integrations.hf import GateCallback, select_checkpoint
+
+gate = GateCallback(load_policy("policy.yaml"), eval_fn, out_dir="run/gate", every_n_steps=50)
+trainer = GRPOTrainer(..., callbacks=[gate])   # any transformers Trainer works
+trainer.train()
+ship = select_checkpoint("run/gate")           # last checkpoint that passed, not the highest reward
+```
+
+`eval_fn(model, tokenizer, step) -> list[EvalRun]` belongs to the team that owns the eval. The first call, before training, becomes the paired baseline. See [`examples/grpo`](examples/grpo/) for a full GRPO + reward-hacking setup that runs on a free Colab T4.
+
 ## Policies
 
 ```yaml
@@ -117,6 +131,7 @@ evalpolicy gate     -p POLICY -c CAND... [-b BASE...] [--json F] [--markdown F] 
 evalpolicy validate -p POLICY            # resolve `extends`, show effective rules, lint waivers
 evalpolicy runs     PATH...              # what got detected
 evalpolicy power    --rate 0.75 --effect 0.02   # 2899 items: plan eval size before you build it
+evalpolicy ledger   RUN/gate             # checkpoint-by-checkpoint verdicts from a training run
 ```
 
 GitHub Action:
@@ -144,7 +159,8 @@ See [`docs/design.md`](docs/design.md) for the reasoning behind each choice.
 ## Roadmap
 
 - [x] **v0.1**: policy engine, statistical gates, Inspect, lm-eval and JSONL adapters, CLI, GitHub Action
-- [ ] Post-training integration: gate every GRPO checkpoint of a small open model, and catch reward hacking that a single aggregate score misses
+- [x] **Training integration**: `GateCallback` gates checkpoints during HF/TRL training, with a ledger, early stop and `select_checkpoint`. See the [GRPO example](examples/grpo/)
+- [ ] GRPO results on Qwen3-0.6B: does the highest-reward checkpoint pass the gate? (the pipeline is ready, and the GPU run is pending)
 - [ ] Eval-authoring agent: turn a plain-English requirement into an eval module plus a policy rule, with human approval
 - [ ] Technical report: how often naive threshold gates pass bad models or block good ones in practice
 - [ ] Sequential testing (stop early once a verdict is certain), and LLM-judge calibration checks
