@@ -1,8 +1,9 @@
 """Ask real models, then ask a real judge. Resumable: finished calls are never repeated.
 
-    python benchmarks/llm_judge/collect.py --models A B --judges J --n 500 --out runs/judge
+    python benchmarks/llm_judge/collect.py --models A B --judges J K --n 500 --out runs/judge
 
-Uses OpenRouter. The key comes from ``OPENROUTER_API_KEY``, or from a proxy that adds it.
+``--provider openai`` (default) reads ``OPENAI_API_KEY``, ``--provider openrouter`` reads
+``OPENROUTER_API_KEY``. Without the variable, a proxy is expected to add the key.
 """
 
 import argparse
@@ -18,7 +19,17 @@ from pathlib import Path
 
 from tasks import make_tasks
 
-URL = "https://openrouter.ai/api/v1/chat/completions"
+PROVIDERS = {
+    "openai": ("https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY"),
+}
+# Dollars per million tokens (input, output), December 2026. OpenAI does not return a cost.
+PRICES = {
+    "gpt-4.1-nano": (0.10, 0.40),
+    "gpt-4.1-mini": (0.40, 1.60),
+    "gpt-5-nano": (0.05, 0.40),
+    "gpt-6-luna": (0.10, 0.50),
+}
 JUDGE_PROMPT = """You are grading an AI assistant's response. Decide whether the response satisfies \
 every requirement in the instruction.
 
@@ -38,20 +49,22 @@ class Fatal(RuntimeError):
     """Retrying cannot help: bad key, no credit, unknown model."""
 
 
-def chat(model, prompt, max_tokens, tries=6):
+def chat(model, prompt, max_tokens, provider="openai", tries=6):
+    url, key_var = PROVIDERS[provider]
+    if provider == "openai" and model not in PRICES:
+        raise Fatal(f"{model}: add its price to PRICES so --max-cost can work")
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0,
-        "max_tokens": max_tokens,
+        "max_completion_tokens": max_tokens,
     }
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', 'set-by-proxy')}",
+        "Authorization": f"Bearer {os.environ.get(key_var, 'set-by-proxy')}",
     }
     for attempt in range(tries):
         try:
-            req = urllib.request.Request(URL, json.dumps(body).encode(), headers)
+            req = urllib.request.Request(url, json.dumps(body).encode(), headers)
             with urllib.request.urlopen(req, timeout=180) as r:
                 d = json.load(r)
             choice = d["choices"][0]
@@ -59,7 +72,7 @@ def chat(model, prompt, max_tokens, tries=6):
                 "text": choice["message"].get("content") or "",
                 "finish": choice.get("finish_reason"),
                 "served_by": d.get("model"),
-                "cost": (d.get("usage") or {}).get("cost") or 0.0,
+                "cost": _cost(model, d.get("usage") or {}),
             }
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:300]
@@ -71,6 +84,13 @@ def chat(model, prompt, max_tokens, tries=6):
         if attempt < tries - 1:
             time.sleep(min(60, 2 ** (attempt + 1)))
     raise RuntimeError(f"{model}: gave up after {tries} tries: {err}")
+
+
+def _cost(model, usage):
+    if "cost" in usage:
+        return usage["cost"] or 0.0
+    inp, out = PRICES.get(model, (0.0, 0.0))
+    return (usage.get("prompt_tokens", 0) * inp + usage.get("completion_tokens", 0) * out) / 1e6
 
 
 def parse_verdict(text):
@@ -127,6 +147,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--judges", nargs="+", required=True)
+    ap.add_argument("--provider", choices=PROVIDERS, default="openai")
     ap.add_argument("--n", type=int, default=500)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
@@ -139,7 +160,7 @@ def main():
     answers = run(
         a.out / "answers.jsonl",
         {f"{m}|{t.id}": (m, t.prompt) for m in a.models for t in tasks.values()},
-        lambda m, p: chat(m, p, 3000),
+        lambda m, p: chat(m, p, 6000, a.provider),
         a.workers,
         a.max_cost,
     )
@@ -151,7 +172,7 @@ def main():
             for m in a.models
             for i, t in tasks.items()
         },
-        lambda j, p: chat(j, p, 3000),
+        lambda j, p: chat(j, p, 6000, a.provider),
         a.workers,
         a.max_cost,
     )

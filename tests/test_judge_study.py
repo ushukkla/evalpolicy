@@ -63,7 +63,7 @@ def test_collect_resumes_and_scores(tmp_path, monkeypatch):
     ts = {t.prompt: t for t in tasks.make_tasks(20)}
     calls = []
 
-    def fake(model, prompt, max_tokens):
+    def fake(model, prompt, max_tokens, provider):
         calls.append(model)
         if len(calls) == 30:
             raise RuntimeError("network")
@@ -110,3 +110,9 @@ def test_analysis_separates_raw_and_corrected_gates():
     assert r["accepts_bad_answers"] == pytest.approx(0.5, abs=0.08)
     assert r["gate_at_true_rate"]["raw_judge"] > 0.95
     assert r["gate_at_true_rate"]["corrected"] < 0.2
+
+
+def test_cost_from_token_usage():
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
+    assert collect._cost("gpt-4.1-nano", usage) == pytest.approx(0.50)
+    assert collect._cost("any/model", {"cost": 0.2}) == 0.2
