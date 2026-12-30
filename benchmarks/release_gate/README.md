@@ -25,11 +25,11 @@ The savings come from easy calls. Close calls still need the full 500 tasks, or 
 
 ## 2. Trusting a lenient grader
 
-The stand-in "judge" is a real cheap check: the patch applies and breaks no existing test. The truth is the hidden tests. **It is not an LLM judge**, so read this as evidence about lenient graders, not about any particular judge.
+The stand-in "judge" is a real cheap check: the patch applies and breaks no existing test. The truth is the hidden tests. **It is not an LLM judge**, so read this as evidence about lenient graders, not about any particular judge. The [LLM judge study](../llm_judge/) tests two real ones.
 
 * It overstates quality by 25 points on average and ranks 145 of 903 agent pairs (16%) the wrong way round.
-* For an agent exactly at the bar, the gate ships it 100% of the time on the cheap check, 4.5% after correction with 100 labels.
-* For an agent 10 points above the bar: 72% pass after correction, 69% using the 100 labels alone. The correction fixes the bias. This grader is too weak to add much precision.
+* For an agent exactly at the bar, the gate ships it 100% of the time on the cheap check, 3.2% after correction with 100 labels.
+* For an agent 10 points above the bar: 70% pass after correction, 69% using the 100 labels alone. The correction fixes the bias. This grader is too weak to add much precision.
 
 ## 3. Reusing the benchmark (simulation)
 

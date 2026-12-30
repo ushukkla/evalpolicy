@@ -49,6 +49,44 @@ def test_false_pass_rate_at_the_bar(sens, fpr):
     assert hits / 800 <= 0.07
 
 
+@pytest.mark.parametrize("sens,fpr", [(0.5, 0.5), (1.0, 0.5), (0.98, 0.05)])
+def test_false_pass_rate_near_the_ceiling(sens, fpr):
+    """A useless judge leaves a plain small sample of labels, where the t interval passes 9%."""
+    rng = np.random.default_rng(5)
+    wilson = t = 0
+    for _ in range(1500):
+        f, y = _items(rng, 1000, 0.96, sens, fpr)
+        c = correct(f, _label(rng, y, 300))
+        kw = dict(method="t", extra_variance=guard_variance(300, 1000, 1), df=299)
+        t += estimate(c.psi, **kw).lo >= 0.96
+        wilson += estimate(c.psi, pass_rate=True, **kw).lo >= 0.96
+    assert wilson / 1500 <= 0.055
+    assert wilson <= t
+    if sens == fpr:
+        assert t / 1500 > 0.07
+
+
+def test_corrected_pass_rate_interval_agrees_with_its_p_value():
+    rng = np.random.default_rng(6)
+    for q in (0.05, 0.5, 0.97, 1.0):
+        f, y = _items(rng, 400, q, 0.9, 0.3)
+        c = correct(f, _label(rng, y, 80))
+        e = estimate(
+            c.psi, method="t", extra_variance=guard_variance(80, 400, 1), df=79, pass_rate=True, alpha=0.05
+        )
+        assert 0 <= e.lo < e.hi <= 1
+        assert e.p_greater(e.lo) == pytest.approx(0.05, abs=1e-6) or e.lo == 0
+        assert e.p_less(e.hi) == pytest.approx(0.05, abs=1e-6) or e.hi == 1
+        assert e.p_greater(1.0, inclusive=True) == 1.0  # labels on a sample can't prove "always"
+
+
+def test_every_item_labelled_is_a_plain_pass_fail_test():
+    run = make_run("e", [1.0, 0.0] * 60)
+    rows = [{"eval_id": "e", "sample_id": f"q{i}", "label": 1.0} for i in range(120)]
+    rep = evaluate(_policy(value=1.0), attach_labels([run], rows))
+    assert rep.verdict == Verdict.PASS and rep.checks[0].estimate.n_eff is None
+
+
 def test_good_judge_narrows_the_interval_and_useless_judge_is_ignored():
     rng = np.random.default_rng(2)
     f, y = _items(rng, 2000, 0.7, 0.98, 0.02)

@@ -120,7 +120,12 @@ def lenient_grader(seed=2, budget=100, reps=60):
                     labels[i] = y[i]
                 c = correct(f, labels)
                 fixed = estimate(
-                    c.psi, alpha=ALPHA, method="t", extra_variance=guard_variance(budget, N, 1), df=budget - 1
+                    c.psi,
+                    alpha=ALPHA,
+                    method="t",
+                    pass_rate=True,
+                    extra_variance=guard_variance(budget, N, 1),
+                    df=budget - 1,
                 )
                 only = estimate(y[lab], alpha=ALPHA)
                 res[case].append([estimate(f, alpha=ALPHA).lo >= bar, only.lo >= bar, fixed.lo >= bar])

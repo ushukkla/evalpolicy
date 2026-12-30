@@ -26,7 +26,7 @@ Even a gate with correct error bars can be fooled by *how it is used*. v0.2 adds
 | How it goes wrong | Measured without protection | Policy field | With it |
 |---|---|---|---|
 | **You look early.** Partial results look good, so you stop. | Agents just past the allowed 5-point drop ship **15%** of the time (1.4% with a single look) | `method: anytime` | **0.4%**, and clearly fine agents are cleared after a median of 75 tasks instead of 500 |
-| **The grader is lenient.** It says "good" too often. | A cheap grader overstates quality by **25 points**, and an agent exactly at the bar ships **100%** of the time | `judge: {min_labels: 100}` | **4.5%**, using 100 ground-truth labels per agent |
+| **The grader is lenient.** It says "good" too often. | A cheap grader overstates quality by **25 points**, and an agent exactly at the bar ships **100%** of the time | `judge: {min_labels: 100}` | **3.2%**, using 100 ground-truth labels per agent |
 | **You reuse the benchmark.** Each release is tuned on the last result. | Over 50 rounds a too-bad model gets through **100%** of the time, and **86%** with a Bonferroni correction (simulation) | `holdout: {rounds: 50}` | **0** of 2,000 simulated runs |
 
 ```yaml
@@ -47,6 +47,8 @@ evalpolicy gate -p policy.yaml -c results.jsonl --labels labels.jsonl
 ```
 
 The gate then decides on the estimated *human* score. A good judge makes that estimate sharper, and a bad one can't bias it. With no labels, the verdict is INCONCLUSIVE.
+
+We tested this with [two real LLM judges](benchmarks/llm_judge/) on 1,000 answers whose truth is known. The cheap judge scored a 34% model at 50% and a 96% model at 55%. On its raw scores the gate always shipped the weak model at a bar it doesn't clear, and never shipped the strong one at a bar it clears by 10 points. With 100 true labels the gate blocked the weak model and shipped the strong one, each 96% of the time.
 
 **Held-out benchmarks.** The report shows only certified or not certified: no score, no slice. Every round is charged to a hash-chained ledger (`--ledger holdout.jsonl`, which you keep between runs), and `evalpolicy holdout status` shows how worn the benchmark is. Full numbers go to `--audit`, for people who don't build the model.
 
@@ -222,7 +224,7 @@ The test suite checks the statistical claims by simulation:
 * With no real regression across 10 slices, Holm keeps the gate's false-alarm rate near α.
 * A regression hidden by the aggregate is caught only when slicing is on.
 * Checking after every item keeps the `anytime` false-pass rate under α, while a t-test exceeds 20%.
-* Judge-corrected scores are unbiased for a lenient judge. At 100 labels the false-pass rate at the bar stays within 7% (it relies on a normal approximation).
+* Judge-corrected scores are unbiased for a lenient judge. The false-pass rate at the bar stays near 5%, including at a 0.96 bar with a useless judge.
 * Holdout error levels sum to at most α over every possible history of decisions.
 
 See [`docs/design.md`](docs/design.md) for the reasoning behind each choice.
@@ -236,7 +238,8 @@ See [`docs/design.md`](docs/design.md) for the reasoning behind each choice.
 - [ ] Grow the authoring benchmark to 100+ cases so its gate can reach PASS, not only INCONCLUSIVE
 - [ ] Technical report: how often naive threshold gates pass bad models or block good ones in practice
 - [x] **v0.2**: stop-early (`anytime`), judge-corrected (`judge`) and reuse-safe (`holdout`) rules
-- [ ] Run the judge study with a real LLM judge and human labels (the current one uses a test-based grader)
+- [x] [LLM judge study](benchmarks/llm_judge/): two real judges against known truth
+- [ ] Repeat it on open-ended answers with human labels
 - [ ] Judge correction that is also safe to peek at, and support for several epochs per item
 
 ## License

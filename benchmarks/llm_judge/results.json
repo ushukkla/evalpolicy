@@ -1,0 +1,241 @@
+{
+  "gates_per_cell": 2000,
+  "results": [
+    {
+      "judge": "meta-llama/llama-3.1-8b-instruct",
+      "model": "meta-llama/llama-3.1-8b-instruct",
+      "tasks": 500,
+      "no_verdict": 1,
+      "truncated": 0,
+      "true_pass_rate": 0.34,
+      "judge_pass_rate": 0.502,
+      "accepts_bad_answers": 0.5272727272727272,
+      "rejects_good_answers": 0.5470588235294118,
+      "by_family": {
+        "api": {
+          "true": 0.76,
+          "judge": 0.52
+        },
+        "json": {
+          "true": 0.0,
+          "judge": 0.54
+        },
+        "letter": {
+          "true": 0.65,
+          "judge": 0.32
+        },
+        "math": {
+          "true": 0.05,
+          "judge": 0.85
+        },
+        "words": {
+          "true": 0.24,
+          "judge": 0.28
+        }
+      },
+      "gate_pass_rates": {
+        "100_labels": {
+          "at_true_rate": {
+            "raw_judge": 1.0,
+            "labels_only": 0.059,
+            "corrected": 0.0435
+          },
+          "10_points_below": {
+            "raw_judge": 1.0,
+            "labels_only": 0.7155,
+            "corrected": 0.7165
+          }
+        },
+        "200_labels": {
+          "at_true_rate": {
+            "raw_judge": 1.0,
+            "labels_only": 0.04,
+            "corrected": 0.04
+          },
+          "10_points_below": {
+            "raw_judge": 1.0,
+            "labels_only": 0.9535,
+            "corrected": 0.942
+          }
+        }
+      }
+    },
+    {
+      "judge": "meta-llama/llama-3.1-8b-instruct",
+      "model": "openai/gpt-oss-20b",
+      "tasks": 500,
+      "no_verdict": 0,
+      "truncated": 0,
+      "true_pass_rate": 0.96,
+      "judge_pass_rate": 0.554,
+      "accepts_bad_answers": 0.6,
+      "rejects_good_answers": 0.44791666666666663,
+      "by_family": {
+        "api": {
+          "true": 1.0,
+          "judge": 0.62
+        },
+        "json": {
+          "true": 0.99,
+          "judge": 0.43
+        },
+        "letter": {
+          "true": 0.85,
+          "judge": 0.39
+        },
+        "math": {
+          "true": 0.96,
+          "judge": 0.98
+        },
+        "words": {
+          "true": 1.0,
+          "judge": 0.35
+        }
+      },
+      "gate_pass_rates": {
+        "100_labels": {
+          "at_true_rate": {
+            "raw_judge": 0.0,
+            "labels_only": 0.016,
+            "corrected": 0.0
+          },
+          "10_points_below": {
+            "raw_judge": 0.0,
+            "labels_only": 0.9815,
+            "corrected": 0.958
+          }
+        },
+        "200_labels": {
+          "at_true_rate": {
+            "raw_judge": 0.0,
+            "labels_only": 0.0405,
+            "corrected": 0.015
+          },
+          "10_points_below": {
+            "raw_judge": 0.0,
+            "labels_only": 0.9995,
+            "corrected": 0.9995
+          }
+        }
+      }
+    },
+    {
+      "judge": "deepseek/deepseek-v4.1-flash",
+      "model": "meta-llama/llama-3.1-8b-instruct",
+      "tasks": 500,
+      "no_verdict": 1,
+      "truncated": 0,
+      "true_pass_rate": 0.34,
+      "judge_pass_rate": 0.33,
+      "accepts_bad_answers": 0.00909090909090909,
+      "rejects_good_answers": 0.04705882352941182,
+      "by_family": {
+        "api": {
+          "true": 0.76,
+          "judge": 0.75
+        },
+        "json": {
+          "true": 0.0,
+          "judge": 0.0
+        },
+        "letter": {
+          "true": 0.65,
+          "judge": 0.6
+        },
+        "math": {
+          "true": 0.05,
+          "judge": 0.06
+        },
+        "words": {
+          "true": 0.24,
+          "judge": 0.24
+        }
+      },
+      "gate_pass_rates": {
+        "100_labels": {
+          "at_true_rate": {
+            "raw_judge": 0.0175,
+            "labels_only": 0.0515,
+            "corrected": 0.0325
+          },
+          "10_points_below": {
+            "raw_judge": 0.998,
+            "labels_only": 0.7055,
+            "corrected": 0.99
+          }
+        },
+        "200_labels": {
+          "at_true_rate": {
+            "raw_judge": 0.016,
+            "labels_only": 0.0475,
+            "corrected": 0.051
+          },
+          "10_points_below": {
+            "raw_judge": 0.9965,
+            "labels_only": 0.9455,
+            "corrected": 0.999
+          }
+        }
+      }
+    },
+    {
+      "judge": "deepseek/deepseek-v4.1-flash",
+      "model": "openai/gpt-oss-20b",
+      "tasks": 500,
+      "no_verdict": 0,
+      "truncated": 0,
+      "true_pass_rate": 0.96,
+      "judge_pass_rate": 0.964,
+      "accepts_bad_answers": 0.1,
+      "rejects_good_answers": 0.0,
+      "by_family": {
+        "api": {
+          "true": 1.0,
+          "judge": 1.0
+        },
+        "json": {
+          "true": 0.99,
+          "judge": 0.99
+        },
+        "letter": {
+          "true": 0.85,
+          "judge": 0.87
+        },
+        "math": {
+          "true": 0.96,
+          "judge": 0.96
+        },
+        "words": {
+          "true": 1.0,
+          "judge": 1.0
+        }
+      },
+      "gate_pass_rates": {
+        "100_labels": {
+          "at_true_rate": {
+            "raw_judge": 0.077,
+            "labels_only": 0.021,
+            "corrected": 0.0
+          },
+          "10_points_below": {
+            "raw_judge": 1.0,
+            "labels_only": 0.983,
+            "corrected": 0.8665
+          }
+        },
+        "200_labels": {
+          "at_true_rate": {
+            "raw_judge": 0.0755,
+            "labels_only": 0.0365,
+            "corrected": 0.0075
+          },
+          "10_points_below": {
+            "raw_judge": 1.0,
+            "labels_only": 1.0,
+            "corrected": 1.0
+          }
+        }
+      }
+    }
+  ]
+}

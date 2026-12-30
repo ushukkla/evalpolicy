@@ -68,19 +68,19 @@
     "corrected_mean_error": -0.0006037,
     "median_interval_width": {
       "labels_only": 0.1491,
-      "corrected": 0.1491
+      "corrected": 0.1476
     },
     "below_bar": {
       "runs": 2580,
       "cheap_grader": 1.0,
       "labels_only": 0.04457,
-      "corrected": 0.04535
+      "corrected": 0.03217
     },
     "above_bar": {
       "runs": 2580,
       "cheap_grader": 1.0,
       "labels_only": 0.686,
-      "corrected": 0.7174
+      "corrected": 0.7012
     }
   },
   "cost": {

@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from scipy import stats as sps
+
 from .judge import Corrected, correct, guard_variance
 from .policy import NonRegressionRule, Policy, PolicyError, ThresholdRule, Waiver, validate_waivers
 from .reuse import HoldoutLedger, wear
@@ -282,9 +284,10 @@ def _labels_factor(e: Estimate, null: float) -> float | None:
     gap = abs(e.mean - null)
     if gap < 1e-9:
         return None
-    # level is 1 - 2*alpha, so (hi - mean) / se is the one-sided critical value already used
-    z = (e.hi - e.mean) / e.se + NORMAL_80
-    factor = (z * e.se / gap) ** 2
+    z = float(sps.t.ppf((1 + e.level) / 2, e.df))  # level is 1 - 2*alpha
+    # A pass rate is tested with the spread it would have at the bar (Wilson).
+    se0 = (null * (1 - null) / e.n_eff) ** 0.5 if e.n_eff and 0 < null < 1 else e.se
+    factor = ((z * se0 + NORMAL_80 * e.se) / gap) ** 2
     return factor if factor <= 100 else None
 
 
@@ -563,7 +566,19 @@ def _judged_estimate(c: Check, rule, ids, values, clusters, sides: list[_Judged]
                 f"{name} judge corrected with {len(j.labelled)} human labels: raw judge mean "
                 f"{j.fit.judge_mean:.3f}, estimated bias {j.fit.bias:+.3f}{agree}"
             )
-    return estimate(values, clusters, alpha=alpha, method="t", extra_variance=extra, df=min(groups) - 1)
+    # One side with 0/1 scores is a pass rate. A difference of two is not, and keeps the t interval.
+    pass_rate = len(sides) == 1 and sides[0].fit.agreement is not None
+    if pass_rate and counts[0] == len(ids):  # nothing left to correct: these are the labels
+        return estimate([round(v, 9) for v in values], clusters, alpha=alpha)
+    return estimate(
+        values,
+        clusters,
+        alpha=alpha,
+        method="t",
+        extra_variance=extra,
+        df=min(groups) - 1,
+        pass_rate=pass_rate,
+    )
 
 
 def _threshold(c: Check, rule: ThresholdRule, items, alpha: float, judged: _Judged | None = None) -> None:
