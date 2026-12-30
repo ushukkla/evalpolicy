@@ -25,9 +25,9 @@ PROVIDERS = {
 }
 # Dollars per million tokens (input, output), December 2026. OpenAI does not return a cost.
 PRICES = {
-    "gpt-4.1-nano": (0.10, 0.40),
+    "gpt-4o-mini": (0.15, 0.60),
     "gpt-4.1-mini": (0.40, 1.60),
-    "gpt-5-nano": (0.05, 0.40),
+    "gpt-5.4-nano": (0.20, 1.25),
     "gpt-6-luna": (0.10, 0.50),
 }
 JUDGE_PROMPT = """You are grading an AI assistant's response. Decide whether the response satisfies \
@@ -76,7 +76,7 @@ def chat(model, prompt, max_tokens, provider="openai", tries=6):
             }
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:300]
-            if e.code in (400, 401, 402, 403, 404):
+            if e.code in (400, 401, 402, 403, 404) or "credits" in detail or "insufficient_quota" in detail:
                 raise Fatal(f"{model}: HTTP {e.code}: {detail}") from e
             err = f"HTTP {e.code}: {detail}"
         except (urllib.error.URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError) as e:

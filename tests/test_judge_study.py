@@ -114,5 +114,5 @@ def test_analysis_separates_raw_and_corrected_gates():
 
 def test_cost_from_token_usage():
     usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
-    assert collect._cost("gpt-4.1-nano", usage) == pytest.approx(0.50)
+    assert collect._cost("gpt-4o-mini", usage) == pytest.approx(0.75)
     assert collect._cost("any/model", {"cost": 0.2}) == 0.2

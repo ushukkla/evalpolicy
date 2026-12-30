@@ -6,7 +6,7 @@ Two models answer 500 generated tasks (API-only code, exact arithmetic, exact wo
 
 ```bash
 export OPENAI_API_KEY=...
-python benchmarks/llm_judge/collect.py --models gpt-4.1-nano gpt-5-nano --judges gpt-4.1-nano gpt-6-luna --out runs/judge   # resumable
+python benchmarks/llm_judge/collect.py --models gpt-4o-mini gpt-5.4-nano --judges gpt-4o-mini gpt-6-luna --out runs/judge   # resumable
 python benchmarks/llm_judge/analyse.py runs/judge/scored.jsonl
 ```
 
