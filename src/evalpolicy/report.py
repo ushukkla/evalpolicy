@@ -23,6 +23,8 @@ def _fmt(x: float | None, pct: bool = False) -> str:
 
 
 def _interval(c: Check) -> str:
+    if c.sealed:
+        return "sealed"
     e = c.estimate
     if e is None:
         return "—"
@@ -57,11 +59,12 @@ def to_markdown(report: Report) -> str:
         "|---|---|---|---|---|---|---|---|",
     ]
     for c in report.checks:
-        n = str(c.estimate.n) if c.estimate else "—"
+        n = str(c.estimate.n) if c.estimate and not c.sealed else "—"
+        p_pass, p_fail = (None, None) if c.sealed else (c.p_pass, c.p_fail_adj)
         note = c.reason
         if c.n_needed:
             note += f"; ≈{c.n_needed} items needed"
-        if c.kind == "non_regression" and c.baseline_mean is not None:
+        if c.kind == "non_regression" and c.baseline_mean is not None and not c.sealed:
             note += f"; cand {c.candidate_mean:.3f} vs base {c.baseline_mean:.3f}"
         if c.notes:
             note += "; " + "; ".join(c.notes)
@@ -70,7 +73,7 @@ def to_markdown(report: Report) -> str:
         block = "" if c.blocking or c.verdict in (Verdict.PASS,) else " (non-blocking)"
         lines.append(
             f"| {_ICON[c.verdict]} | `{c.name}` | {c.requirement or '—'} | {_interval(c)} | {n} "
-            f"| {_p(c.p_pass)} | {_p(c.p_fail_adj)} | {note}{block} |"
+            f"| {_p(p_pass)} | {_p(p_fail)} | {note}{block} |"
         )
     if report.policy_warnings:
         lines += ["", "**Policy warnings**", ""] + [f"- {w}" for w in report.policy_warnings]
@@ -78,11 +81,13 @@ def to_markdown(report: Report) -> str:
 
 
 def to_text(report: Report) -> str:
-    out = [f"evalpolicy gate [{report.policy}] -> {report.verdict.value.upper()}"]
+    stage = " (interim look)" if report.interim else ""
+    out = [f"evalpolicy gate [{report.policy}]{stage} -> {report.verdict.value.upper()}"]
     width = max((len(c.name) for c in report.checks), default=10)
     for c in report.checks:
         extra = f" (~{c.n_needed} items needed)" if c.n_needed else ""
         out.append(f"  {c.verdict.value.upper():<12} {c.name:<{width}}  {_interval(c):<28} {c.reason}{extra}")
+        out += [f"  {'':<12} {'':<{width}}  · {n}" for n in c.notes]
     for w in report.policy_warnings:
         out.append(f"  WARNING      {w}")
     return "\n".join(out)

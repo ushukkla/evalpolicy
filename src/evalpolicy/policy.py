@@ -25,6 +25,23 @@ class PolicyError(Exception):
     """Raised for invalid policies, including attempts to loosen a locked rule."""
 
 
+class JudgeSpec(BaseModel):
+    """The scores come from an LLM judge: correct them with human labels (see ``judge.py``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min_labels: int = Field(default=100, ge=50, description="Human labels needed per model.")
+    min_slice_labels: int = Field(default=30, ge=20, description="Human labels needed in each slice.")
+
+
+class HoldoutSpec(BaseModel):
+    """The eval is a reused, secret benchmark: report one bit per round (see ``reuse.py``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rounds: int = Field(default=50, ge=1, le=10_000, description="Gate runs planned before new items.")
+
+
 class _Rule(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -44,7 +61,35 @@ class _Rule(BaseModel):
     cluster_by: str | None = Field(
         default=None, description="Metadata key for cluster-robust standard errors."
     )
-    method: Literal["auto", "wilson", "t", "bootstrap"] = "auto"
+    method: Literal["auto", "wilson", "t", "bootstrap", "anytime"] = Field(
+        default="auto",
+        description="`anytime` stays valid if you look at partial results or add items later.",
+    )
+    bounds: tuple[float, float] = Field(
+        default=(0.0, 1.0), description="Score range. Only `anytime` and `holdout` rules use it."
+    )
+    judge: JudgeSpec | None = None
+    holdout: HoldoutSpec | None = None
+
+    @model_validator(mode="after")
+    def _compatible(self):
+        if not self.bounds[0] < self.bounds[1]:
+            raise ValueError(f"rule '{self.id}': bounds must be [low, high] with low < high")
+        if self.holdout and self.method not in ("auto", "anytime"):
+            raise ValueError(
+                f"rule '{self.id}': a holdout runs at very small error levels where only the finite-sample "
+                "`anytime` test is trustworthy; drop `method`"
+            )
+        if self.judge and (self.holdout or self.method not in ("auto", "t")):
+            raise ValueError(
+                f"rule '{self.id}': `judge` works with the default method only, not with "
+                "`anytime`, `wilson`, `bootstrap` or `holdout`"
+            )
+        return self
+
+    @property
+    def anytime(self) -> bool:
+        return self.method == "anytime" and self.holdout is None
 
 
 class ThresholdRule(_Rule):
@@ -115,6 +160,13 @@ class Policy(BaseModel):
         dupes = {i for i in ids if ids.count(i) > 1}
         if dupes:
             raise ValueError(f"duplicate rule ids: {sorted(dupes)}")
+        held = {r.eval for r in self.rules if r.holdout}
+        leaks = sorted(r.id for r in self.rules if r.eval in held and not r.holdout)
+        if leaks:
+            raise ValueError(
+                f"rules {leaks} would publish scores of an eval that another rule holds out; "
+                "make them `holdout` rules too, or point them at a different eval"
+            )
         return self
 
     def rule(self, rule_id: str) -> ThresholdRule | NonRegressionRule:
@@ -190,7 +242,10 @@ def merge(parent: Policy, child: Policy, raw_child: dict[str, Any] | None = None
             # An override only changes the fields it spells out; the rest inherit.
             data = pr.model_dump()
             data.update(cr.model_dump(include=cr.model_fields_set))
-            cr = type(pr).model_validate(data)
+            try:
+                cr = type(pr).model_validate(data)
+            except ValidationError as e:
+                raise PolicyError(f"{where}: {e}") from e
         if pr is not None and pr.locked:
             errors.extend(f"rule '{cr.id}': {msg}" for msg in _loosenings(pr, cr))
             cr = cr.model_copy(update={"locked": True})
@@ -207,15 +262,18 @@ def merge(parent: Policy, child: Policy, raw_child: dict[str, Any] | None = None
     if errors:
         raise PolicyError(f"{where} loosens locked policy:\n  - " + "\n  - ".join(errors))
 
-    return Policy(
-        name=child.name,
-        extends=child.extends,
-        settings=settings,
-        evals=list(owners.values()),
-        rules=list(rules.values()),
-        waivers=[*parent.waivers, *child.waivers],
-        lineage=[*parent.lineage, child.name],
-    )
+    try:
+        return Policy(
+            name=child.name,
+            extends=child.extends,
+            settings=settings,
+            evals=list(owners.values()),
+            rules=list(rules.values()),
+            waivers=[*parent.waivers, *child.waivers],
+            lineage=[*parent.lineage, child.name],
+        )
+    except ValidationError as e:
+        raise PolicyError(f"{where}: {e}") from e
 
 
 def _loosenings(p: Any, c: Any) -> list[str]:
@@ -234,6 +292,17 @@ def _loosenings(p: Any, c: Any) -> list[str]:
         out.append("min_slice_samples raised (fewer slices would be checked)")
     if p.cluster_by is not None and c.cluster_by != p.cluster_by:
         out.append(f"cluster_by '{p.cluster_by}' cannot be removed or changed")
+    if p.method == "anytime" and c.method != "anytime":
+        out.append(f"method changed anytime -> {c.method} (peeking would no longer be safe)")
+    if c.bounds != p.bounds:
+        out.append(f"bounds changed {p.bounds} -> {c.bounds}")
+    if p.holdout is not None and c.holdout != p.holdout:
+        out.append("holdout cannot be removed or changed")
+    if p.judge is not None:
+        if c.judge is None:
+            out.append("judge correction cannot be removed")
+        elif c.judge.min_labels < p.judge.min_labels or c.judge.min_slice_labels < p.judge.min_slice_labels:
+            out.append("judge label requirements lowered")
     if isinstance(p, ThresholdRule):
         if c.op != p.op:
             out.append(f"op changed {p.op} -> {c.op}")

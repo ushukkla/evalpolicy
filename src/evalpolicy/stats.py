@@ -25,7 +25,9 @@ from typing import Literal
 import numpy as np
 from scipy import stats as sps
 
-Method = Literal["auto", "wilson", "t", "bootstrap"]
+from .evalues import BettingTest, items_needed, p_from_log_e
+
+Method = Literal["auto", "wilson", "t", "bootstrap", "anytime"]
 
 _NORMAL = sps.norm
 
@@ -42,7 +44,9 @@ class Estimate:
     level: float
     sd: float
     design_effect: float = 1.0
+    df: int | None = None  # t degrees of freedom, when not n_clusters - 1
     _boot: np.ndarray | None = field(default=None, repr=False, compare=False)
+    _bet: BettingTest | None = field(default=None, repr=False, compare=False)
 
     # ---- one-sided p-values -------------------------------------------------
     def p_greater(self, null: float, inclusive: bool = False) -> float:
@@ -59,6 +63,8 @@ class Estimate:
         return self._p(null, greater=False, inclusive=inclusive)
 
     def _p(self, null: float, greater: bool, inclusive: bool) -> float:
+        if self._bet is not None:
+            return p_from_log_e(self._bet.log_e_greater(null) if greater else self._bet.log_e_less(null))
         if self.method == "wilson":
             if null <= 0.0 or null >= 1.0:
                 return _degenerate(self.mean, null, greater, inclusive)
@@ -72,7 +78,7 @@ class Estimate:
             hits = np.sum(b - self.mean >= gap) if greater else np.sum(b - self.mean <= gap)
             return float((1 + hits) / (len(b) + 1))
         t = (self.mean - null) / self.se
-        df = max(self.n_clusters - 1, 1)
+        df = self.df if self.df is not None else max(self.n_clusters - 1, 1)
         return float(sps.t.sf(t, df) if greater else sps.t.cdf(t, df))
 
     # ---- planning -----------------------------------------------------------
@@ -91,6 +97,8 @@ class Estimate:
             sd = math.sqrt(max(self.mean * (1 - self.mean), 1e-12))
         if effect == 0 or sd == 0:
             return None
+        if self.method == "anytime":
+            return math.ceil(self.design_effect * items_needed(effect, sd, alpha))
         return required_n(effect=effect, sd=sd, alpha=alpha, power=power, design_effect=self.design_effect)
 
 
@@ -116,8 +124,16 @@ def estimate(
     allow_wilson: bool = True,
     n_boot: int = 10_000,
     seed: int = 0,
+    bounds: tuple[float, float] = (0.0, 1.0),
+    extra_variance: float = 0.0,
+    df: int | None = None,
 ) -> Estimate:
-    """Estimate a mean with a one-sided-consistent (1 - 2*alpha) interval."""
+    """Estimate a mean with a one-sided-consistent (1 - 2*alpha) interval.
+
+    ``bounds`` is used by ``method="anytime"`` only. ``extra_variance`` (added to the squared
+    SE) and ``df`` are for the t method, when the values are judge-corrected pseudo-outcomes
+    whose precision is limited by the number of human labels.
+    """
     x = np.asarray(values, dtype=float)
     n = len(x)
     if n == 0:
@@ -153,9 +169,18 @@ def estimate(
             return Estimate(mean, float("inf"), -math.inf, math.inf, n, C, "t", level, sd)
         resid_sums = sums - counts * mean
         se = math.sqrt(C / (C - 1) * float(np.sum(resid_sums**2))) / n
-        q = float(sps.t.ppf(1 - alpha, C - 1))
         deff = (se * se) / (sd * sd / n) if sd > 0 else 1.0
-        return Estimate(mean, se, mean - q * se, mean + q * se, n, C, "t", level, sd, deff)
+        se = math.sqrt(se * se + extra_variance)
+        q = float(sps.t.ppf(1 - alpha, C - 1 if df is None else df))
+        return Estimate(mean, se, mean - q * se, mean + q * se, n, C, "t", level, sd, deff, df=df)
+
+    if method == "anytime":
+        bet = BettingTest(x, clusters, bounds=bounds)
+        lo, hi = bet.interval(alpha)
+        resid = sums - counts * mean
+        se = math.sqrt(C / (C - 1) * float(np.sum(resid**2))) / n if C > 1 else float("inf")
+        deff = (se * se) / (sd * sd / n) if sd > 0 and C > 1 else 1.0
+        return Estimate(mean, se, lo, hi, n, C, "anytime", level, sd, deff, _bet=bet)
 
     if method == "bootstrap":
         rng = np.random.default_rng(seed)
@@ -168,7 +193,7 @@ def estimate(
         se = float(boot.std(ddof=1))
         lo, hi = np.quantile(boot, [alpha, 1 - alpha])
         deff = (se * se) / (sd * sd / n) if sd > 0 else 1.0
-        return Estimate(mean, se, float(lo), float(hi), n, C, "bootstrap", level, sd, deff, boot)
+        return Estimate(mean, se, float(lo), float(hi), n, C, "bootstrap", level, sd, deff, _boot=boot)
 
     raise ValueError(f"unknown method {method!r}")
 

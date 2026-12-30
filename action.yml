@@ -5,6 +5,10 @@ inputs:
   policy: {description: Path to the policy YAML, required: true}
   candidate: {description: Candidate results (file or directory), required: true}
   baseline: {description: Baseline results (file or directory), required: false, default: ""}
+  labels: {description: "Human labels for the candidate, for rules with `judge:`", required: false, default: ""}
+  baseline-labels: {description: Human labels for the baseline, required: false, default: ""}
+  ledger: {description: "Reuse ledger for rules with `holdout:`. Persist it between runs, e.g. commit it", required: false, default: ""}
+  interim: {description: "Set to true when results are partial (needs `method: anytime` rules)", required: false, default: "false"}
   python-version: {description: Python version, required: false, default: "3.12"}
 outputs:
   verdict: {description: "pass, fail or inconclusive", value: "${{ steps.gate.outputs.verdict }}"}
@@ -21,9 +25,17 @@ runs:
         POLICY: ${{ inputs.policy }}
         CANDIDATE: ${{ inputs.candidate }}
         BASELINE: ${{ inputs.baseline }}
+        LABELS: ${{ inputs.labels }}
+        BASELINE_LABELS: ${{ inputs.baseline-labels }}
+        LEDGER: ${{ inputs.ledger }}
+        INTERIM: ${{ inputs.interim }}
       run: |
         args=(-p "$POLICY" -c "$CANDIDATE" --json evalpolicy-report.json --markdown evalpolicy-report.md)
         if [ -n "$BASELINE" ]; then args+=(-b "$BASELINE"); fi
+        if [ -n "$LABELS" ]; then args+=(--labels "$LABELS"); fi
+        if [ -n "$BASELINE_LABELS" ]; then args+=(--baseline-labels "$BASELINE_LABELS"); fi
+        if [ -n "$LEDGER" ]; then args+=(--ledger "$LEDGER"); fi
+        if [ "$INTERIM" = "true" ]; then args+=(--interim); fi
         set +e; evalpolicy gate "${args[@]}"; code=$?; set -e
         [ -f evalpolicy-report.md ] && cat evalpolicy-report.md >> "$GITHUB_STEP_SUMMARY"
         case $code in 0) v=pass;; 1) v=fail;; 2) v=inconclusive;; *) v=error;; esac

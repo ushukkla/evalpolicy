@@ -1,0 +1,121 @@
+{
+  "reuse": {
+    "runs": 2000,
+    "rounds": 50,
+    "false_pass": {
+      "one_gate": 0.0535,
+      "scores_visible_no_correction": 1.0,
+      "scores_visible_bonferroni": 0.8605,
+      "holdout_rule": 0.0
+    }
+  },
+  "peeking": {
+    "just_too_bad": {
+      "pairs": 113,
+      "runs": 4520,
+      "fixed_test_peeked": {
+        "pass_rate": 0.1507,
+        "median_items": 425.0
+      },
+      "anytime": {
+        "pass_rate": 0.004204,
+        "median_items": 500.0
+      },
+      "fixed_test_one_look": {
+        "pass_rate": 0.01394,
+        "median_items": 500.0
+      }
+    },
+    "clearly_bad": {
+      "pairs": 120,
+      "runs": 4800,
+      "fixed_test_peeked": {
+        "pass_rate": 0.0004167,
+        "median_items": 25.0
+      },
+      "anytime": {
+        "pass_rate": 0.0,
+        "median_items": 50.0
+      },
+      "fixed_test_one_look": {
+        "pass_rate": 0.0,
+        "median_items": 500.0
+      }
+    },
+    "fine": {
+      "pairs": 120,
+      "runs": 4800,
+      "fixed_test_peeked": {
+        "pass_rate": 0.9983,
+        "median_items": 25.0
+      },
+      "anytime": {
+        "pass_rate": 0.9912,
+        "median_items": 75.0
+      },
+      "fixed_test_one_look": {
+        "pass_rate": 0.9998,
+        "median_items": 500.0
+      }
+    }
+  },
+  "lenient_grader": {
+    "agents": 43,
+    "labels": 100,
+    "mean_overstatement": 0.2487,
+    "pairs": 903,
+    "pairs_ranked_backwards": 145,
+    "corrected_mean_error": -0.0006037,
+    "median_interval_width": {
+      "labels_only": 0.1491,
+      "corrected": 0.1491
+    },
+    "below_bar": {
+      "runs": 2580,
+      "cheap_grader": 1.0,
+      "labels_only": 0.04457,
+      "corrected": 0.04535
+    },
+    "above_bar": {
+      "runs": 2580,
+      "cheap_grader": 1.0,
+      "labels_only": 0.686,
+      "corrected": 0.7174
+    }
+  },
+  "cost": {
+    "round_1": {
+      "level": 0.0005,
+      "equal_model": {
+        "items_for_80pct_power": 2100,
+        "power_at_500_items": 0.05
+      },
+      "model_5_points_better": {
+        "items_for_80pct_power": 500,
+        "power_at_500_items": 0.785
+      }
+    },
+    "round_10_after_5": {
+      "level": 1.89e-07,
+      "equal_model": {
+        "items_for_80pct_power": 3700,
+        "power_at_500_items": 0.005
+      },
+      "model_5_points_better": {
+        "items_for_80pct_power": 900,
+        "power_at_500_items": 0.23
+      }
+    },
+    "round_50_after_25": {
+      "level": 2.254e-20,
+      "equal_model": {
+        "items_for_80pct_power": 8600,
+        "power_at_500_items": 0.0
+      },
+      "model_5_points_better": {
+        "items_for_80pct_power": 2100,
+        "power_at_500_items": 0.0
+      }
+    }
+  }
+}

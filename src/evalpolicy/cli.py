@@ -15,8 +15,10 @@ import click
 from . import __version__
 from .adapters import load_runs
 from .engine import evaluate
+from .labels import attach_labels, read_labels
 from .policy import PolicyError, load_policy, validate_waivers
 from .report import to_markdown, to_text
+from .reuse import HoldoutLedger, LedgerError, wear
 from .stats import required_n
 
 EXIT_CONFIG = 3
@@ -56,20 +58,70 @@ def main() -> None:
     "--markdown", "md_out", type=click.Path(dir_okay=False), help="Write a Markdown report (PR comment)."
 )
 @click.option("--today", type=click.DateTime(["%Y-%m-%d"]), help="Override today's date (waiver expiry).")
-def gate(policy_path, candidate, baseline, adapter, json_out, md_out, today):
+@click.option(
+    "--labels",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Human labels for the candidate (rules with `judge:`).",
+)
+@click.option(
+    "--baseline-labels", type=click.Path(exists=True, dir_okay=False), help="Human labels for the baseline."
+)
+@click.option(
+    "--ledger",
+    "ledger_path",
+    type=click.Path(dir_okay=False),
+    help="Reuse ledger (rules with `holdout:`). Created if missing; keep it between runs.",
+)
+@click.option(
+    "--audit",
+    type=click.Path(dir_okay=False),
+    help="Write the unsealed report, including holdout numbers. Keep it away from model developers.",
+)
+@click.option(
+    "--interim", is_flag=True, help="Results are partial. Needs every rule to use `method: anytime`."
+)
+def gate(
+    policy_path,
+    candidate,
+    baseline,
+    adapter,
+    json_out,
+    md_out,
+    today,
+    labels,
+    baseline_labels,
+    ledger_path,
+    audit,
+    interim,
+):
     """Decide whether the candidate may ship under POLICY."""
     try:
         policy = load_policy(policy_path)
         cand = load_runs(*candidate, adapter=adapter)
         base = load_runs(*baseline, adapter=adapter) if baseline else None
+        if labels:
+            cand = attach_labels(cand, read_labels(labels))
+        if baseline_labels:
+            if base is None:
+                _die("--baseline-labels needs --baseline")
+            base = attach_labels(base, read_labels(baseline_labels))
+        report = evaluate(
+            policy,
+            cand,
+            base,
+            today=today.date() if today else None,
+            ledger=HoldoutLedger(ledger_path) if ledger_path else None,
+            interim=interim,
+        )
     except (PolicyError, ValueError, FileNotFoundError, ImportError) as e:
         _die(str(e))
-    report = evaluate(policy, cand, base, today=today.date() if today else None)
     click.echo(to_text(report))
     if json_out:
         Path(json_out).write_text(json.dumps(report.to_dict(), indent=2))
     if md_out:
         Path(md_out).write_text(to_markdown(report))
+    if audit:
+        Path(audit).write_text(json.dumps(report.to_dict(unseal=True), indent=2))
     sys.exit(report.exit_code)
 
 
@@ -91,6 +143,9 @@ def validate(policy_path):
         else:
             req = f"no regression beyond {r.margin}"
         extra = f" slice_by={r.slice_by}" if r.slice_by else ""
+        extra += " anytime" if r.anytime else ""
+        extra += f" judge(min_labels={r.judge.min_labels})" if r.judge else ""
+        extra += f" holdout(rounds={r.holdout.rounds})" if r.holdout else ""
         click.echo(f"  [{lock}] {r.id:<28} {r.eval:<28} {req}{extra}")
     for w in validate_waivers(policy, dt.date.today()):
         click.echo(f"  WARNING {w}")
@@ -160,10 +215,6 @@ def power(effect, rate, sd, alpha, power, design_effect):
     click.echo(
         f"{n} items  (effect={effect}, sd={sd:.4f}, alpha={alpha}, power={power}, deff={design_effect})"
     )
-
-
-if __name__ == "__main__":  # pragma: no cover
-    main()
 
 
 # --------------------------------------------------------------------------- specs and the authoring agent
@@ -316,3 +367,80 @@ def author_bench(cases, out, model, effort, gold):
     for d in details:
         click.echo(f"{d['case']:<24} {d['stop']:<14} accuracy={d['accuracy']:.2f}")
     click.echo(f"results: {outp / 'results.jsonl'}  (gate with -p benchmarks/authoring/policy.yaml)")
+
+
+# --------------------------------------------------------------------------- human labels and holdouts
+
+
+@main.group()
+def label():
+    """Human labels that correct an LLM judge."""
+
+
+@label.command("plan")
+@click.argument("results", type=click.Path(exists=True))
+@click.option("--eval", "eval_id", required=True)
+@click.option("--metric", default=None)
+@click.option("--budget", default=100, show_default=True, help="How many items people can label.")
+@click.option(
+    "--uncertainty-key",
+    help="Metadata key holding the judge's uncertainty (0 = sure). Unsure items get picked more often.",
+)
+@click.option("--seed", default="0", show_default=True, help="Same seed and items, same plan.")
+@click.option("-o", "--out", required=True, type=click.Path(dir_okay=False))
+def label_plan(results, eval_id, metric, budget, uncertainty_key, seed, out):
+    """Choose which items of RESULTS people should label, and write a file to fill in."""
+    from .judge import plan_labels
+    from .schema import RunSet
+
+    if Path(out).exists():
+        _die(f"{out} exists; refusing to overwrite labels")
+    try:
+        run = RunSet(load_runs(results)).get(eval_id, metric)
+        if run is None:
+            _die(f"no results for eval '{eval_id}' in {results}")
+        items = run.collapse_epochs()
+        unc = None
+        if uncertainty_key:
+            missing = sum(uncertainty_key not in m for _, m in items.values())
+            if missing:
+                _die(f"{missing} items have no metadata '{uncertainty_key}'")
+            unc = [float(m[uncertainty_key]) for _, m in items.values()]
+        plan = plan_labels(list(items), budget, uncertainty=unc, seed=seed)
+    except (ValueError, FileNotFoundError, ImportError) as e:
+        _die(str(e))
+    with Path(out).open("w") as fh:
+        for sid, p in plan:
+            row = {"eval_id": eval_id, "metric": run.metric, "sample_id": sid}
+            fh.write(json.dumps({**row, "label_prob": p, "label": None}) + "\n")
+    click.echo(f"{len(plan)} of {len(items)} items to label -> {out}")
+    click.echo("Fill in every `label`. Don't show labellers the judge's score: it anchors them.")
+
+
+@main.group()
+def holdout():
+    """Held-out benchmarks and how worn they are."""
+
+
+@holdout.command("status")
+@click.argument("ledger_path", type=click.Path(exists=True, dir_okay=False))
+def holdout_status(ledger_path):
+    """Verify a reuse LEDGER and show how much life each benchmark has left."""
+    try:
+        led = HoldoutLedger(ledger_path)
+    except LedgerError as e:
+        _die(str(e))
+    for b in led.benchmarks:
+        name = f"{b.eval_id} (generation {b.generation}, {len(b.items)} items)"
+        if b.exhausted:
+            click.echo(f"{name}: {b.used}/{b.rounds} rounds used. Exhausted: write new items.")
+            continue
+        lvl = b.next_level()
+        click.echo(
+            f"{name}: {b.used}/{b.rounds} rounds used, {b.passes} passed. Next round runs at level "
+            f"{lvl:.2g} and needs ~{wear(b.alpha, lvl):.1f}x the items of a first gate."
+        )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()
