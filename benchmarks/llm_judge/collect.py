@@ -2,8 +2,8 @@
 
     python benchmarks/llm_judge/collect.py --models A B --judges J K --n 500 --out runs/judge
 
-``--provider openai`` (default) reads ``OPENAI_API_KEY``, ``--provider openrouter`` reads
-``OPENROUTER_API_KEY``. Without the variable, a proxy is expected to add the key.
+``--provider openrouter`` (default) reads ``OPENROUTER_API_KEY``, ``--provider openai`` reads
+``OPENAI_API_KEY``. Without the variable, a proxy is expected to add the key.
 """
 
 import argparse
@@ -23,7 +23,7 @@ PROVIDERS = {
     "openai": ("https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY"),
 }
-# Dollars per million tokens (input, output), December 2026. OpenAI does not return a cost.
+# Dollars per million tokens (input, output), December 2026. OpenAI does not return a cost, OpenRouter does.
 PRICES = {
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4.1-mini": (0.40, 1.60),
@@ -49,14 +49,14 @@ class Fatal(RuntimeError):
     """Retrying cannot help: bad key, no credit, unknown model."""
 
 
-def chat(model, prompt, max_tokens, provider="openai", tries=6):
+def chat(model, prompt, max_tokens, provider="openrouter", tries=6):
     url, key_var = PROVIDERS[provider]
     if provider == "openai" and model not in PRICES:
         raise Fatal(f"{model}: add its price to PRICES so --max-cost can work")
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
-        "max_completion_tokens": max_tokens,
+        "max_tokens" if provider == "openrouter" else "max_completion_tokens": max_tokens,
     }
     headers = {
         "Content-Type": "application/json",
@@ -67,6 +67,8 @@ def chat(model, prompt, max_tokens, provider="openai", tries=6):
             req = urllib.request.Request(url, json.dumps(body).encode(), headers)
             with urllib.request.urlopen(req, timeout=180) as r:
                 d = json.load(r)
+            if provider == "openrouter" and "cost" not in d["usage"]:
+                raise Fatal(f"{model}: no cost in the reply, so --max-cost cannot work")
             choice = d["choices"][0]
             return {
                 "text": choice["message"].get("content") or "",
@@ -147,7 +149,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--judges", nargs="+", required=True)
-    ap.add_argument("--provider", choices=PROVIDERS, default="openai")
+    ap.add_argument("--provider", choices=PROVIDERS, default="openrouter")
     ap.add_argument("--n", type=int, default=500)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, required=True)
