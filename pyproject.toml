@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "evalpolicy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Policy-as-code for LLM evals: teams own the evals, the platform owns statistically sound release gates."
 readme = "README.md"
 license = "Apache-2.0"

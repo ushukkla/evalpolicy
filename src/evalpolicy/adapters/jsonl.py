@@ -6,7 +6,8 @@ This is the "bring your own runner" path. Any team can emit it from any stack::
      "sample_id": "q17", "score": 1, "epoch": 0, "metadata": {"lang": "de"},
      "fingerprint": "api-fidelity@v3"}
 
-``epoch``, ``metadata``, ``model`` and ``fingerprint`` are optional.
+``epoch``, ``metadata``, ``model`` and ``fingerprint`` are optional. When ``score`` comes from
+an LLM judge, items a person also graded may carry ``label`` and ``label_prob``.
 """
 
 from __future__ import annotations
@@ -54,6 +55,8 @@ class JsonlAdapter:
                         score=float(obj["score"]),
                         epoch=int(obj.get("epoch", 0)),
                         metadata=obj.get("metadata") or {},
+                        label=obj.get("label"),
+                        label_prob=obj.get("label_prob"),
                     )
                 )
                 fps[key].add(obj.get("fingerprint"))
@@ -90,6 +93,10 @@ def write_jsonl(path: str | Path, runs: list[EvalRun]) -> None:
                 }
                 if s.metadata:
                     rec["metadata"] = s.metadata
+                if s.label is not None:
+                    rec["label"] = s.label
+                    if s.label_prob is not None:
+                        rec["label_prob"] = s.label_prob
                 if r.fingerprint:
                     rec["fingerprint"] = r.fingerprint
                 fh.write(json.dumps(rec) + "\n")

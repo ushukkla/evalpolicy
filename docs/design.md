@@ -46,6 +46,36 @@ Non-regression is a non-inferiority test on per-item differences `d_i = cand_i �
 
 INCONCLUSIVE checks report `n_needed ≈ deff · ((z_{1-α} + z_{1-β}) σ / |μ − μ₀|)²`, using the current estimate as the truth and 80% power. `evalpolicy power` does the same calculation before an eval is built.
 
+### Looking early: `method: anytime`
+
+The test is an e-process: wealth that bets against "the requirement is violated" and, if that is true, reaches 1/α with probability at most α *over the whole run* (Ville's inequality). We use the betting construction of Waudby-Smith & Ramdas (2024) with a mixture over 6 constant bet sizes, the approach arXiv:2611.40028 uses for admitting agent skills.
+
+* **Why constant bets.** Adaptive bets are slightly sharper, but then the verdict depends on the order in which a runner logged its items. A gate must give the same answer for the same results.
+* **Why not a corrected t-test at K planned looks.** That needs the number of looks fixed in advance. CI re-runs and "let's add 200 more" are not planned.
+* **Assumption.** Items arrive in an order unrelated to their scores. Shuffle once.
+
+`--interim` refuses to run when any rule is not `anytime`, because one unsafe rule is enough to void the gate.
+
+### LLM judges: `judge`
+
+Judge error is bias, not noise, so more judged items don't help. Each score is replaced by a pseudo-outcome built from the judge score and, on a random sample, the human label. This is prediction-powered inference with power tuning (PPI++, arXiv:2311.01453).
+
+* **Why per-item pseudo-outcomes.** Clustering, slices, pairing and Holm work on them unchanged, so a judged rule is governed like any other.
+* **Why not a sensitivity/specificity correction** (arXiv:2511.21140, arXiv:2601.20913). It needs binary labels and error rates that hold in every slice. PPI needs neither. arXiv:2601.05420 compares both families.
+* **Why labels on every candidate.** Judges are more lenient towards stronger models (arXiv:2609.12002), so last release's calibration is biased in exactly the dangerous direction.
+* **Small samples.** If 60 labels all agree with the judge, the plug-in variance is zero. We add two pseudo-disagreements to the variance and use `labels - 1` degrees of freedom. In simulation at a 0.90 bar, the false-pass rate at 100 labels went from up to 9% down to at most 5%.
+* **Biased labelling is refused.** Blank labels are an error, because people skip hard items. The plan is a deterministic hash, so nobody can redraw it, and the file omits the judge's score, which would anchor the labeller.
+
+### Reusing a benchmark: `holdout`
+
+This is REUSE (arXiv:2609.33180) turned into a policy rule. If the only thing that leaves the gate is one bit per round, the next candidate can depend on the held-out items only through the past decisions. Round `t` after `p` passes runs at `α / (T · C(t-1, p) · (p+1)(p+2))`. Summed over every possible history, that is at most α.
+
+* **One bit per eval, not per check.** Saying *which* slice failed would leak more, so all checks on a held-out eval share one verdict.
+* **Levels get tiny** (about 1e-20 late in life), where a t-test's tail means nothing. Holdout rules therefore always use the finite-sample e-process.
+* **Identical re-runs are free.** They reveal nothing new, so CI retries don't use up the benchmark.
+* **Any overlap with used items continues the old count.** Renaming a version or dropping items doesn't reset it.
+* **What code can't enforce:** items leaking into training data, or someone reading the audit file. A second ledger file would also hide reuse, so keep the ledger under version control. Git shows deletions that the hash chain can't, such as cutting off the last lines.
+
 ## Failure modes it deliberately does *not* hide
 
 | Situation | Verdict |
@@ -56,10 +86,18 @@ INCONCLUSIVE checks report `n_needed ≈ deff · ((z_{1-α} + z_{1-β}) σ / |μ
 | Baseline or candidate fingerprints differ | INCONCLUSIVE |
 | Path that contains no recognisable results | CLI exit 3 |
 | Inspect log where every sample errored | CLI exit 3 |
+| Judge rule without enough human labels (overall or in a slice) | INCONCLUSIVE |
+| Human label file with blanks, duplicates or unknown items | CLI exit 3 |
+| Holdout rule without a ledger | ERROR (blocking) |
+| Holdout benchmark past its planned rounds | INCONCLUSIVE |
+| Ledger line edited, or removed from the middle | CLI exit 3 |
+| `--interim` with a rule that isn't `anytime` | CLI exit 3 |
 | Slice below `min_slice_samples` | SKIPPED (shown, non-blocking) |
 
-## Known limitations (v0.1)
+## Known limitations (v0.2)
 
-* Fixed-sample tests only. Peeking and re-running until green inflates α. Sequential (always-valid) tests are on the roadmap.
+* Rules without `method: anytime` or `holdout` are still fixed-sample tests. Peeking or re-running until green inflates their α.
+* `judge` can't be combined with `anytime` or `holdout`, and needs one output per item (no epochs).
+* `judge` intervals rely on a normal approximation. Expect a false-pass rate of about 5-7% at α = 5% with 100-200 labels, worse for bars above 0.95 with few labels.
 * Metrics are assumed to be per-item means. Corpus-level metrics such as BLEU or F1-over-corpus need a bootstrap adapter.
-* LLM-judge noise is treated as part of item variance. Explicit judge-calibration rules are planned.
+* Human labels are treated as the truth. Disagreement between people is not modelled.

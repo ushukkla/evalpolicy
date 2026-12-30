@@ -23,6 +23,10 @@ class SampleResult(BaseModel):
     score: float
     epoch: int = 0
     metadata: dict[str, Any] = Field(default_factory=dict)
+    label: float | None = Field(default=None, description="Human score, if a person graded this item.")
+    label_prob: float | None = Field(
+        default=None, description="Probability with which this item was chosen for human labelling."
+    )
 
 
 class EvalRun(BaseModel):
@@ -60,6 +64,15 @@ class EvalRun(BaseModel):
             counts[s.sample_id] += 1
             meta.setdefault(s.sample_id, s.metadata)
         return {sid: (sums[sid] / counts[sid], meta[sid]) for sid in sums}
+
+    def human_labels(self) -> dict[str, tuple[float, float | None]]:
+        """``sample_id -> (label, label_prob)`` for items a person graded."""
+        if len({s.sample_id for s in self.samples}) != len(self.samples):
+            raise ValueError(
+                f"eval '{self.eval_id}' has repeated epochs; judge correction needs one output per item, "
+                "because a human label belongs to one specific output"
+            )
+        return {s.sample_id: (s.label, s.label_prob) for s in self.samples if s.label is not None}
 
 
 class RunSet:

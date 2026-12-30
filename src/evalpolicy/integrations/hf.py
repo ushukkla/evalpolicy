@@ -23,7 +23,7 @@ from typing import Any
 
 from ..adapters.jsonl import write_jsonl
 from ..engine import Report, Verdict, evaluate
-from ..policy import Policy
+from ..policy import Policy, PolicyError
 from ..schema import EvalRun
 
 try:  # transformers is optional: only needed for the callback itself
@@ -46,6 +46,12 @@ class GateCallback(TrainerCallback):  # type: ignore[misc]
         stop_after_failures: int | None = None,
         tokenizer: Any = None,
     ):
+        held = [r.id for r in policy.rules if r.holdout]
+        if held:
+            raise PolicyError(
+                f"rules {held} hold out their eval, but this callback writes every score to disk and the "
+                "training loop reacts to them. Gate held-out evals once, on the checkpoint you want to ship"
+            )
         self.policy = policy
         self.eval_fn = eval_fn
         self.out = Path(out_dir)
