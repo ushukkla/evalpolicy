@@ -23,6 +23,13 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -e .
       - run: python benchmarks/release_gate/study.py
+      - name: LLM judge study from saved answers (no API calls)
+        run: |
+          python benchmarks/llm_judge/collect.py --out benchmarks/llm_judge/data \
+            --models meta-llama/llama-3.1-8b-instruct openai/gpt-oss-20b \
+            --judges meta-llama/llama-3.1-8b-instruct deepseek/deepseek-v4.1-flash
+          python benchmarks/llm_judge/analyse.py benchmarks/llm_judge/data/scored.jsonl > /tmp/judge.json
+          diff /tmp/judge.json benchmarks/llm_judge/results.json
   demo-gate:
     runs-on: ubuntu-latest
     steps:

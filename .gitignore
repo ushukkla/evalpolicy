@@ -7,3 +7,4 @@ dist/
 examples/runs/
 evalpolicy-report.*
 runs/
+benchmarks/llm_judge/data/scored.jsonl

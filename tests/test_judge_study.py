@@ -13,7 +13,7 @@ import collect
 import tasks
 
 GOOD = {
-    "api": lambda s: "\n".join(f"client.{m}()" for m in s["allowed"][:2]),
+    "api": lambda s: "def test_x(client):\n" + "\n".join(f"    client.{m}()" for m in s["allowed"][:2]),
     "math": lambda s: f"Steps.\n**Answer: ${s['cents'] / 100:,.2f}**",
     "words": lambda s: " ".join(["word"] * s["n"]),
     "letter": lambda s: "xxx " * 8,
@@ -39,7 +39,10 @@ def test_truth_accepts_right_answers_and_rejects_near_misses():
         assert t.truth(_good(t)), t
         assert not t.truth("")
     by = {t.family: t for t in ts}
-    assert not by["api"].truth(_good(by["api"]) + "\nclient.invented_call()")
+    assert not by["api"].truth(_good(by["api"]) + "\n    client.invented_call()")
+    assert not by["api"].truth(_good(by["api"]).replace("test_x", "test x"))
+    assert not by["api"].truth(_good(by["api"]) + "\ndef test_y(client):\n    pass")
+    assert not by["math"].truth(_good(by["math"]) + "\nHope this helps!")
     assert not by["words"].truth(_good(by["words"]) + " extra")
     assert not by["letter"].truth("word " * 9 + by["letter"].spec["letter"].upper())
     assert not by["math"].truth(f"Answer: {by['math'].spec['cents'] / 100 + 1:.2f}")
@@ -106,13 +109,31 @@ def test_analysis_separates_raw_and_corrected_gates():
         y = int(rng.random() < 0.6)
         rows.append({"judge": "j", "model": "m", "family": "f", "truncated": False, "truth": y})
         rows[-1]["verdict"] = 1 if y or rng.random() < 0.5 else 0
-    r = analyse.summarise(rows, 100, 60)["results"][0]
+    r = analyse.summarise(rows, [100], 60)["results"][0]
     assert r["accepts_bad_answers"] == pytest.approx(0.5, abs=0.08)
-    assert r["gate_at_true_rate"]["raw_judge"] > 0.95
-    assert r["gate_at_true_rate"]["corrected"] < 0.2
+    gates = r["gate_pass_rates"]["100_labels"]["at_true_rate"]
+    assert gates["raw_judge"] > 0.95
+    assert gates["corrected"] < 0.2
 
 
 def test_cost_from_token_usage():
     usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
     assert collect._cost("gpt-4o-mini", usage) == pytest.approx(0.75)
     assert collect._cost("any/model", {"cost": 0.2}) == 0.2
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        r"**Answer: \(\$5,732.75\)**",
+        r"Answer: \textbf{\$5,732.75}",
+        r"Answer: $\mathbf{\$5{,}732.75}$",
+        "\\[\n\\boxed{\\text{Answer: }\\$5\\,732.75}\n\\]",
+        "> **Answer: 5732.75**",
+    ],
+)
+def test_math_truth_ignores_formatting(line):
+    """Real answers that an earlier version of the checker wrongly marked as wrong."""
+    assert tasks._check_math("Work.\n" + line, {"cents": 573275})
+    assert not tasks._check_math("Work.\n" + line, {"cents": 573276})
+    assert not tasks._check_math("Work.\n" + line.replace("732.75", "733"), {"cents": 573300})

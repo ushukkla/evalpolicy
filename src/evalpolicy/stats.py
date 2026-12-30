@@ -10,6 +10,8 @@ Design choices (each one is a place where naive eval gates go wrong):
   group, so the SE is computed over clusters, with ``C - 1`` degrees of freedom.
 * **Wilson score intervals** for plain pass/fail data. The Wald interval collapses
   to zero width at 0% or 100% accuracy and is badly overconfident on small sets.
+  Judge-corrected pass rates use the same interval at their effective sample size,
+  because a judge that earns no weight leaves exactly this problem behind.
 * **One-sided tests, reported as 1 - 2*alpha intervals.** A gate asks a one-sided
   question ("is the metric at least X?"). The reported interval is the one whose
   bound is exactly the test: ``lower bound >= X`` iff the pass test rejects.
@@ -45,6 +47,7 @@ class Estimate:
     sd: float
     design_effect: float = 1.0
     df: int | None = None  # t degrees of freedom, when not n_clusters - 1
+    n_eff: float | None = None  # judge-corrected rates: size of an equally precise plain sample
     _boot: np.ndarray | None = field(default=None, repr=False, compare=False)
     _bet: BettingTest | None = field(default=None, repr=False, compare=False)
 
@@ -65,6 +68,12 @@ class Estimate:
     def _p(self, null: float, greater: bool, inclusive: bool) -> float:
         if self._bet is not None:
             return p_from_log_e(self._bet.log_e_greater(null) if greater else self._bet.log_e_less(null))
+        if self.n_eff is not None:
+            if null <= 0.0 or null >= 1.0:  # a sample of labels can't prove "never" or "always"
+                beyond = null < 0.0 if greater else null > 1.0
+                return 0.0 if beyond or (inclusive and null == (0.0 if greater else 1.0)) else 1.0
+            z = (_inside(self.mean, self.df + 1) - null) / math.sqrt(null * (1 - null) / self.n_eff)
+            return float(sps.t.sf(z, self.df) if greater else sps.t.cdf(z, self.df))
         if self.method == "wilson":
             if null <= 0.0 or null >= 1.0:
                 return _degenerate(self.mean, null, greater, inclusive)
@@ -111,6 +120,18 @@ def _degenerate(mean: float, null: float, greater: bool, inclusive: bool) -> flo
     return 0.0 if hit else 1.0
 
 
+def _inside(mean: float, n: int) -> float:
+    """Pull a corrected pass rate at or beyond 0 or 1 half an observation inside."""
+    return min(max(mean, 0.5 / n), 1 - 0.5 / n)
+
+
+def _wilson(mean: float, n: float, z: float) -> tuple[float, float]:
+    denom = 1 + z * z / n
+    centre = (mean + z * z / (2 * n)) / denom
+    half = z * math.sqrt(mean * (1 - mean) / n + z * z / (4 * n * n)) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
 def _is_binary(x: np.ndarray) -> bool:
     return bool(np.all((x == 0.0) | (x == 1.0)))
 
@@ -127,12 +148,14 @@ def estimate(
     bounds: tuple[float, float] = (0.0, 1.0),
     extra_variance: float = 0.0,
     df: int | None = None,
+    pass_rate: bool = False,
 ) -> Estimate:
     """Estimate a mean with a one-sided-consistent (1 - 2*alpha) interval.
 
     ``bounds`` is used by ``method="anytime"`` only. ``extra_variance`` (added to the squared
     SE) and ``df`` are for the t method, when the values are judge-corrected pseudo-outcomes
-    whose precision is limited by the number of human labels.
+    whose precision is limited by the number of human labels. ``pass_rate`` says that those
+    values estimate the mean of 0/1 labels, which gets a Wilson interval at ``n_eff``.
     """
     x = np.asarray(values, dtype=float)
     n = len(x)
@@ -154,12 +177,8 @@ def estimate(
         raise ValueError("wilson requires unclustered 0/1 scores")
 
     if method == "wilson":
-        z = float(_NORMAL.ppf(1 - alpha))
-        denom = 1 + z * z / n
-        centre = (mean + z * z / (2 * n)) / denom
-        half = z * math.sqrt(mean * (1 - mean) / n + z * z / (4 * n * n)) / denom
-        se = math.sqrt(mean * (1 - mean) / n)
-        return Estimate(mean, se, max(0.0, centre - half), min(1.0, centre + half), n, n, "wilson", level, sd)
+        lo, hi = _wilson(mean, n, float(_NORMAL.ppf(1 - alpha)))
+        return Estimate(mean, math.sqrt(mean * (1 - mean) / n), lo, hi, n, n, "wilson", level, sd)
 
     labels, sums, counts = _cluster_arrays(x, clusters)
     C = len(sums)
@@ -172,6 +191,12 @@ def estimate(
         deff = (se * se) / (sd * sd / n) if sd > 0 else 1.0
         se = math.sqrt(se * se + extra_variance)
         q = float(sps.t.ppf(1 - alpha, C - 1 if df is None else df))
+        if pass_rate:
+            df = C - 1 if df is None else df
+            m = _inside(mean, df + 1)
+            n_eff = m * (1 - m) / se**2 if se > 0 else df + 1
+            lo, hi = _wilson(m, n_eff, q)
+            return Estimate(mean, se, lo, hi, n, C, "wilson", level, sd, deff, df=df, n_eff=n_eff)
         return Estimate(mean, se, mean - q * se, mean + q * se, n, C, "t", level, sd, deff, df=df)
 
     if method == "anytime":

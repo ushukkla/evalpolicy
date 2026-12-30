@@ -1,6 +1,6 @@
 """evalpolicy: policy-as-code for LLM evals."""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 from .adapters import load_runs  # noqa: E402
 from .engine import Check, Report, Verdict, evaluate  # noqa: E402

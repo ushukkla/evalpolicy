@@ -63,7 +63,8 @@ Judge error is bias, not noise, so more judged items don't help. Each score is r
 * **Why per-item pseudo-outcomes.** Clustering, slices, pairing and Holm work on them unchanged, so a judged rule is governed like any other.
 * **Why not a sensitivity/specificity correction** (arXiv:2511.21140, arXiv:2601.20913). It needs binary labels and error rates that hold in every slice. PPI needs neither. arXiv:2601.05420 compares both families.
 * **Why labels on every candidate.** Judges are more lenient towards stronger models (arXiv:2609.12002), so last release's calibration is biased in exactly the dangerous direction.
-* **Small samples.** If 60 labels all agree with the judge, the plug-in variance is zero. We add two pseudo-disagreements to the variance and use `labels - 1` degrees of freedom. In simulation at a 0.90 bar, the false-pass rate at 100 labels went from up to 9% down to at most 5%.
+* **Small samples.** If 60 labels all agree with the judge, the plug-in variance is zero. We add two pseudo-disagreements to the variance and use `labels - 1` degrees of freedom.
+* **Pass rates get a Wilson interval** at the effective sample size `m(1 - m) / SE²`. A useless judge earns no weight, which leaves a plain small sample of labels. There a t interval passes a model at a 0.96 bar about 9% of the time, and more labels barely help. We found this in 0.2.0 with [real judges](../benchmarks/llm_judge/). The price is caution: with 50-100 labels and bars above 0.95, a good model passes less often. Paired differences and non-binary scores keep the t interval.
 * **Biased labelling is refused.** Blank labels are an error, because people skip hard items. The plan is a deterministic hash, so nobody can redraw it, and the file omits the judge's score, which would anchor the labeller.
 
 ### Reusing a benchmark: `holdout`
@@ -94,10 +95,10 @@ This is REUSE (arXiv:2609.33180) turned into a policy rule. If the only thing th
 | `--interim` with a rule that isn't `anytime` | CLI exit 3 |
 | Slice below `min_slice_samples` | SKIPPED (shown, non-blocking) |
 
-## Known limitations (v0.2)
+## Known limitations (v0.2.1)
 
 * Rules without `method: anytime` or `holdout` are still fixed-sample tests. Peeking or re-running until green inflates their α.
 * `judge` can't be combined with `anytime` or `holdout`, and needs one output per item (no epochs).
-* `judge` intervals rely on a normal approximation. Expect a false-pass rate of about 5-7% at α = 5% with 100-200 labels, worse for bars above 0.95 with few labels.
+* `judge` intervals are approximate. For 0/1 threshold rules the worst false-pass rate over 150 simulated settings was 5.8% at α = 5%. Regression rules and non-binary scores use a t interval: expect about 5-7% with 100-200 labels, and worse for scores near 0 or 1.
 * Metrics are assumed to be per-item means. Corpus-level metrics such as BLEU or F1-over-corpus need a bootstrap adapter.
 * Human labels are treated as the truth. Disagreement between people is not modelled.
